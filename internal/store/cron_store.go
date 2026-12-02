@@ -42,6 +42,9 @@ type CronJob struct {
 	InjectTargetHistory bool         `json:"injectTargetHistory" db:"inject_target_history"`
 
 	InjectTargetHistoryLimit int `json:"injectTargetHistoryLimit" db:"inject_target_history_limit"`
+	// BlockedTools are tool names or globs the registry refuses during this job's runs
+	// (e.g. "mcp_misa__*create*"). Empty = the agent's normal tool set.
+	BlockedTools []string `json:"blockedTools,omitempty" db:"-"`
 	// WriteOnlyHash is an opaque content hash supplied by external reconcilers
 	// (gcplane) on every create/update. goclaw stores and echoes it but never
 	// inspects or validates the value. It enables drift detection on fields
@@ -64,6 +67,8 @@ type CronPayload struct {
 	Kind    string `json:"kind" db:"-"`
 	Message string `json:"message" db:"-"`
 	Command string `json:"command,omitempty" db:"-"`
+	// BlockedTools is persisted in the payload JSON; the stores copy it to CronJob.BlockedTools on read.
+	BlockedTools []string `json:"blockedTools,omitempty" db:"-"`
 }
 
 // CronJobState tracks runtime state for a job.
@@ -111,6 +116,9 @@ type CronJobPatch struct {
 	WriteOnlyHash       *string       `json:"writeOnlyHash,omitempty" db:"-"`
 
 	InjectTargetHistoryLimit *int `json:"injectTargetHistoryLimit,omitempty" db:"-"`
+
+	// BlockedTools: nil = unchanged, empty list = clear.
+	BlockedTools *[]string `json:"blockedTools,omitempty" db:"-"`
 }
 
 // CronEvent represents a job lifecycle event sent to subscribers.

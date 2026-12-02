@@ -114,6 +114,8 @@ func (m *CronMethods) handleCreate(ctx context.Context, client *gateway.Client, 
 		// WriteOnlyHash is an opaque hash supplied by external reconcilers
 		// (gcplane) to detect drift in write-only fields. Stored as-is.
 		WriteOnlyHash string `json:"writeOnlyHash"`
+		// BlockedTools: tool names or globs the registry refuses during this job's runs.
+		BlockedTools []string `json:"blockedTools"`
 	}
 	if req.Params != nil {
 		json.Unmarshal(req.Params, &params)
@@ -133,6 +135,11 @@ func (m *CronMethods) handleCreate(ctx context.Context, client *gateway.Client, 
 	}
 	if msg := validateCronDelivery(params.Deliver, params.DeliverChannel, params.DeliverTo, locale); msg != "" {
 		client.SendResponse(protocol.NewErrorResponse(req.ID, protocol.ErrInvalidRequest, msg))
+		return
+	}
+
+	if err := store.ValidateBlockedTools(params.BlockedTools); err != nil {
+		client.SendResponse(protocol.NewErrorResponse(req.ID, protocol.ErrInvalidRequest, i18n.T(locale, i18n.MsgInvalidRequest, err.Error())))
 		return
 	}
 
@@ -164,6 +171,9 @@ func (m *CronMethods) handleCreate(ctx context.Context, client *gateway.Client, 
 		}
 		if params.WriteOnlyHash != "" {
 			patch.WriteOnlyHash = &params.WriteOnlyHash
+		}
+		if len(params.BlockedTools) > 0 {
+			patch.BlockedTools = &params.BlockedTools
 		}
 		if updated, pErr := m.service.UpdateJob(ctx, job.ID, patch); pErr == nil {
 			job = updated
@@ -297,6 +307,13 @@ func (m *CronMethods) handleUpdate(ctx context.Context, client *gateway.Client, 
 		}
 		if msg := validateCronDelivery(deliver, channel, to, locale); msg != "" {
 			client.SendResponse(protocol.NewErrorResponse(req.ID, protocol.ErrInvalidRequest, msg))
+			return
+		}
+	}
+
+	if params.Patch.BlockedTools != nil {
+		if err := store.ValidateBlockedTools(*params.Patch.BlockedTools); err != nil {
+			client.SendResponse(protocol.NewErrorResponse(req.ID, protocol.ErrInvalidRequest, i18n.T(locale, i18n.MsgInvalidRequest, err.Error())))
 			return
 		}
 	}

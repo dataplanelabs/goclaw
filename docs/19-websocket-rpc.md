@@ -299,9 +299,12 @@ Get JSON schema for config form generation.
   "deliver": "channel",
   "channel": "telegram",
   "to": "chat-id",
-  "agentId": "uuid"
+  "agentId": "uuid",
+  "blockedTools": ["mcp_example__*create*", "mcp_example__delete_order"]
 }
 ```
+
+`blockedTools` is optional (also accepted in the `cron.update` patch; an empty list clears it). Each entry is an exact tool name or a glob (`*`, `?`, `[...]`), at most 100 entries of 200 characters. During this job's runs the tool registry refuses a matching call with a tool error and the run continues. A job without the field runs with the agent's normal tools.
 
 ---
 

@@ -20,6 +20,7 @@ type stubCronStore struct {
 	updateErr  error
 	enableErr  error
 	addedJob   *store.CronJob
+	patches    []store.CronJobPatch
 }
 
 func newStubCronStore() *stubCronStore {
@@ -71,6 +72,7 @@ func (s *stubCronStore) RemoveJob(_ context.Context, jobID string) error {
 }
 
 func (s *stubCronStore) UpdateJob(_ context.Context, jobID string, patch store.CronJobPatch) (*store.CronJob, error) {
+	s.patches = append(s.patches, patch)
 	if s.updateErr != nil {
 		return nil, s.updateErr
 	}
