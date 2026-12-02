@@ -17,7 +17,7 @@ func TestNormalizeBlockedTools(t *testing.T) {
 }
 
 func TestValidateBlockedTools(t *testing.T) {
-	if err := ValidateBlockedTools([]string{"mcp_example__*create*", "exact_tool"}); err != nil {
+	if err := ValidateBlockedTools([]string{"mcp_misa_mcp__*create*", "exact_tool"}); err != nil {
 		t.Fatalf("valid list rejected: %v", err)
 	}
 	if err := ValidateBlockedTools(nil); err != nil {
@@ -39,20 +39,20 @@ func TestValidateBlockedTools(t *testing.T) {
 }
 
 func TestMatchBlockedTool(t *testing.T) {
-	patterns := []string{"mcp_example__*create*", "exact_tool", "mcp_example__update_?"}
+	patterns := []string{"mcp_misa_mcp__*create*", "exact_tool", "mcp_misa_mcp__update_?"}
 	cases := []struct {
 		names []string
 		want  string
 		ok    bool
 	}{
-		{[]string{"mcp_example__create_order"}, "mcp_example__*create*", true},
-		{[]string{"mcp_example__bulk_create"}, "mcp_example__*create*", true},
+		{[]string{"mcp_misa_mcp__create_order"}, "mcp_misa_mcp__*create*", true},
+		{[]string{"mcp_misa_mcp__bulk_create"}, "mcp_misa_mcp__*create*", true},
 		{[]string{"exact_tool"}, "exact_tool", true},
 		{[]string{"exact_tool_2"}, "", false},
-		{[]string{"mcp_example__update_a"}, "mcp_example__update_?", true},
-		{[]string{"mcp_example__update_ab"}, "", false},
-		{[]string{"mcp_example__get_order"}, "", false},
-		{[]string{"alias_name", "mcp_example__create_order"}, "mcp_example__*create*", true},
+		{[]string{"mcp_misa_mcp__update_a"}, "mcp_misa_mcp__update_?", true},
+		{[]string{"mcp_misa_mcp__update_ab"}, "", false},
+		{[]string{"mcp_misa_mcp__get_order"}, "", false},
+		{[]string{"alias_name", "mcp_misa_mcp__create_order"}, "mcp_misa_mcp__*create*", true},
 		{[]string{""}, "", false},
 	}
 	for _, tc := range cases {
@@ -63,5 +63,17 @@ func TestMatchBlockedTool(t *testing.T) {
 	}
 	if _, ok := MatchBlockedTool(nil, "anything"); ok {
 		t.Fatal("no patterns must block nothing")
+	}
+}
+
+func TestUnmatchedBlockedTools(t *testing.T) {
+	names := []string{"mcp_misa_mcp__crm_sales_orders_create", "mcp_misa_mcp__crm_query", "create_order"}
+	got := UnmatchedBlockedTools([]string{"mcp_misa_mcp__*create*", "mcp_misa__*create*", "create_order", "nothing_*"}, names)
+	want := []string{"mcp_misa__*create*", "nothing_*"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	if got := UnmatchedBlockedTools(nil, names); got != nil {
+		t.Fatalf("no patterns: got %v", got)
 	}
 }

@@ -15,7 +15,7 @@ func TestCronCreate_BlockedToolsReachTheStore(t *testing.T) {
 		"name":         "report-job",
 		"message":      "do the report",
 		"schedule":     map[string]any{"kind": "every", "everyMs": 3600000},
-		"blockedTools": []string{"mcp_example__create_order", "mcp_example__*delete*"},
+		"blockedTools": []string{"mcp_misa_mcp__create_order", "mcp_misa_mcp__*delete*"},
 	}))
 	if svc.addedJob == nil {
 		t.Fatal("job not created")
@@ -26,7 +26,7 @@ func TestCronCreate_BlockedToolsReachTheStore(t *testing.T) {
 			got = *p.BlockedTools
 		}
 	}
-	want := []string{"mcp_example__create_order", "mcp_example__*delete*"}
+	want := []string{"mcp_misa_mcp__create_order", "mcp_misa_mcp__*delete*"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("blocked tools in the store patch = %v, want %v", got, want)
 	}
@@ -54,7 +54,7 @@ func TestCronCreate_BadBlockedToolPatternIsRejectedBeforeCreate(t *testing.T) {
 		"name":         "bad-job",
 		"message":      "do it",
 		"schedule":     map[string]any{"kind": "every", "everyMs": 3600000},
-		"blockedTools": []string{"mcp_example__[unclosed"},
+		"blockedTools": []string{"mcp_misa_mcp__[unclosed"},
 	}))
 	if svc.addedJob != nil {
 		t.Fatal("job created although a blocked-tool pattern is invalid")
@@ -68,10 +68,10 @@ func TestCronUpdate_BlockedToolsPatch(t *testing.T) {
 
 	m.handleUpdate(context.Background(), nullClient(), cronReqFrame(t, protocol.MethodCronUpdate, map[string]any{
 		"jobId": "job-1",
-		"patch": map[string]any{"blockedTools": []string{"mcp_example__create_*"}},
+		"patch": map[string]any{"blockedTools": []string{"mcp_misa_mcp__create_*"}},
 	}))
 	if len(svc.patches) != 1 || svc.patches[0].BlockedTools == nil ||
-		!reflect.DeepEqual(*svc.patches[0].BlockedTools, []string{"mcp_example__create_*"}) {
+		!reflect.DeepEqual(*svc.patches[0].BlockedTools, []string{"mcp_misa_mcp__create_*"}) {
 		t.Fatalf("patches = %+v", svc.patches)
 	}
 

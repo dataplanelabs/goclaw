@@ -300,11 +300,15 @@ Get JSON schema for config form generation.
   "channel": "telegram",
   "to": "chat-id",
   "agentId": "uuid",
-  "blockedTools": ["mcp_example__*create*", "mcp_example__delete_order"]
+  "blockedTools": ["mcp_misa_mcp__*create*", "mcp_misa_mcp__crm_sales_orders_delete"]
 }
 ```
 
-`blockedTools` is optional (also accepted in the `cron.update` patch; an empty list clears it). Each entry is an exact tool name or a glob (`*`, `?`, `[...]`), at most 100 entries of 200 characters. During this job's runs the tool registry refuses a matching call with a tool error and the run continues. A job without the field runs with the agent's normal tools.
+`blockedTools` is optional (also accepted in the `cron.update` patch). Each entry is an exact tool name or a glob (`*`, `?`, `[...]`), at most 100 entries of 200 characters. MCP tools are named `mcp_<server>__<tool>` with `-` in the server name turned into `_` (`mcp_misa_mcp__crm_sales_orders_create`); a pattern that matches no registered tool logs `cron.blocked_tools_pattern_matches_no_tool` once per run. During this job's runs the tool registry refuses a matching call with a tool error and the run continues. A job without the field runs with the agent's normal tools.
+
+- An update with `blockedTools: []` clears the list. Leaving the field out of a patch, or removing the key from a gcplane manifest, leaves the stored list unchanged: send `[]` to clear it.
+- Only `cron.create` and `cron.update` on this gateway API write the list. The agent's own `cron` tool refuses any `blockedTools` key in `add` or `update`, so a job cannot lift its own block.
+- Applies to runs on API providers. A run through the Claude CLI provider reaches goclaw tools over `/mcp/bridge`, whose signed context does not carry the list, so the block is not applied there.
 
 ---
 

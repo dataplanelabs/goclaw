@@ -60,3 +60,21 @@ func MatchBlockedTool(patterns []string, names ...string) (string, bool) {
 	}
 	return "", false
 }
+
+// UnmatchedBlockedTools returns the patterns that match none of the given tool names.
+func UnmatchedBlockedTools(patterns, names []string) []string {
+	var out []string
+	for _, p := range patterns {
+		matched := false
+		for _, n := range names {
+			if _, ok := MatchBlockedTool([]string{p}, n); ok {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			out = append(out, p)
+		}
+	}
+	return out
+}

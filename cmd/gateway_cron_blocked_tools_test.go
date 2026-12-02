@@ -38,7 +38,7 @@ func TestCronJobHandler_PassesBlockedToolsToTheRun(t *testing.T) {
 	job := &store.CronJob{
 		ID: "job-1", Name: "morning-report", AgentID: "report-agent", UserID: "user-1",
 		Payload:      store.CronPayload{Kind: "agent_turn", Message: "make the report"},
-		BlockedTools: []string{"mcp_example__*create*", "mcp_example__*delete*"},
+		BlockedTools: []string{"mcp_misa_mcp__*create*", "mcp_misa_mcp__*delete*"},
 	}
 	req := cronHandlerCapturingRequest(t, job)
 	if !reflect.DeepEqual(req.BlockedTools, job.BlockedTools) {

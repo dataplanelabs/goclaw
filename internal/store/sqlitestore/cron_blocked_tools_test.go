@@ -26,12 +26,12 @@ func TestSQLiteCronStore_BlockedToolsRoundTrip(t *testing.T) {
 		t.Fatalf("a new job must start with no blocked tools, got %v", job.BlockedTools)
 	}
 
-	blocked := []string{"mcp_example__*create*", " mcp_example__delete_order ", "mcp_example__*create*", ""}
+	blocked := []string{"mcp_misa_mcp__*create*", " mcp_misa_mcp__delete_order ", "mcp_misa_mcp__*create*", ""}
 	updated, err := cronStore.UpdateJob(ctx, job.ID, store.CronJobPatch{BlockedTools: &blocked})
 	if err != nil {
 		t.Fatalf("UpdateJob: %v", err)
 	}
-	want := []string{"mcp_example__*create*", "mcp_example__delete_order"}
+	want := []string{"mcp_misa_mcp__*create*", "mcp_misa_mcp__delete_order"}
 	if !reflect.DeepEqual(updated.BlockedTools, want) {
 		t.Fatalf("BlockedTools after update = %v, want %v", updated.BlockedTools, want)
 	}

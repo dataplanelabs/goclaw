@@ -43,7 +43,8 @@ type CronJob struct {
 
 	InjectTargetHistoryLimit int `json:"injectTargetHistoryLimit" db:"inject_target_history_limit"`
 	// BlockedTools are tool names or globs the registry refuses during this job's runs
-	// (e.g. "mcp_misa__*create*"). Empty = the agent's normal tool set.
+	// (MCP tools are mcp_<server>__<tool>, "-" becoming "_": "mcp_misa_mcp__crm_sales_orders_create").
+	// Empty = the agent's normal tool set.
 	BlockedTools []string `json:"blockedTools,omitempty" db:"-"`
 	// WriteOnlyHash is an opaque content hash supplied by external reconcilers
 	// (gcplane) on every create/update. goclaw stores and echoes it but never
