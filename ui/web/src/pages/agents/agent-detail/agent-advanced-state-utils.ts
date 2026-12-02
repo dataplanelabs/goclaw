@@ -205,5 +205,7 @@ function normalizeModelFallbackForPayload(config: ModelFallbackConfig): ModelFal
     candidates,
     ...(config.max_attempts && config.max_attempts > 0 ? { max_attempts: config.max_attempts } : {}),
     cooldown_enabled: config.cooldown_enabled ?? true,
+    ...(config.server_error_retries !== undefined ? { server_error_retries: config.server_error_retries } : {}),
+    ...(config.server_error_backoff ? { server_error_backoff: config.server_error_backoff } : {}),
   };
 }

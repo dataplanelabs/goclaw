@@ -77,6 +77,8 @@ Agent rows include `model_fallback`, stored as JSONB in PostgreSQL and TEXT JSON
 - `candidates`: ordered backup provider/model pairs. The primary agent provider/model is not stored in this list.
 - `max_attempts`: optional cap across primary plus fallback candidates.
 - `cooldown_enabled`: temporarily skips recently failing routes when enabled.
+- `server_error_retries`: optional, 0-5 (default 1). Extra tries of the same candidate after a provider 5xx, before the next candidate.
+- `server_error_backoff`: optional Go duration (default `10s`). First wait; it doubles each retry, each wait capped at 30s.
 
 Migration versions:
 
