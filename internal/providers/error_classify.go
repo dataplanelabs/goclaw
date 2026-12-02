@@ -15,6 +15,7 @@ const (
 	FailoverFormat        FailoverReason = "format"
 	FailoverRateLimit     FailoverReason = "rate_limit"
 	FailoverOverloaded    FailoverReason = "overloaded"
+	FailoverServerError   FailoverReason = "server_error"
 	FailoverBilling       FailoverReason = "billing"
 	FailoverTimeout       FailoverReason = "timeout"
 	FailoverModelNotFound FailoverReason = "model_not_found"
@@ -117,6 +118,12 @@ func (c *DefaultClassifier) Classify(err error, statusCode int, body string) Fai
 				return classifyReason(p.Reason)
 			}
 		}
+	}
+
+	// Any other 5xx (500/502/503/504, JSON or an HTML gateway page) is a provider-side
+	// fault: retry after a backoff, then move to the next candidate.
+	if statusCode >= 500 && statusCode <= 599 {
+		return classifyReason(FailoverServerError)
 	}
 
 	// Network errors → timeout

@@ -28,6 +28,7 @@ type cooldownEntry struct {
 var cooldownDurations = map[FailoverReason]time.Duration{
 	FailoverRateLimit:     30 * time.Second,
 	FailoverOverloaded:    60 * time.Second,
+	FailoverServerError:   30 * time.Second,
 	FailoverBilling:       5 * time.Minute,
 	FailoverAuth:          10 * time.Minute,
 	FailoverAuthPermanent: 1 * time.Hour,

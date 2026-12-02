@@ -98,8 +98,8 @@ func TestClassifyHTTP500WithCapacity(t *testing.T) {
 func TestClassifyHTTP502BadGateway(t *testing.T) {
 	classifier := NewDefaultClassifier()
 	result := classifier.Classify(nil, 502, "Bad gateway")
-	if result.Reason != FailoverUnknown {
-		t.Errorf("expected FailoverUnknown for 502, got %s", result.Reason)
+	if result.Reason != FailoverServerError {
+		t.Errorf("expected FailoverServerError for 502, got %s", result.Reason)
 	}
 }
 
@@ -319,7 +319,7 @@ func TestClassifyLowercaseInsensitive(t *testing.T) {
 
 func TestClassifyUnknownError(t *testing.T) {
 	classifier := NewDefaultClassifier()
-	result := classifier.Classify(nil, 500, "Unknown server error")
+	result := classifier.Classify(nil, 0, "something odd")
 	if result.Reason != FailoverUnknown {
 		t.Errorf("expected FailoverUnknown, got %s", result.Reason)
 	}

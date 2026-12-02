@@ -2,6 +2,8 @@ package providers
 
 import (
 	"context"
+	"log/slog"
+	"time"
 )
 
 // FallbackCandidate is one runtime provider/model fallback option.
@@ -19,6 +21,8 @@ type ModelFallbackProvider struct {
 	classifier  ErrorClassifier
 	tracker     *CooldownTracker
 	maxAttempts int
+	backoff     ServerErrorBackoff
+	sleep       func(context.Context, time.Duration) error
 }
 
 func NewModelFallbackProvider(primary FallbackCandidate, fallbacks []FallbackCandidate, maxAttempts int, cooldownEnabled bool) *ModelFallbackProvider {
@@ -32,7 +36,15 @@ func NewModelFallbackProvider(primary FallbackCandidate, fallbacks []FallbackCan
 		classifier:  NewDefaultClassifier(),
 		tracker:     tracker,
 		maxAttempts: maxAttempts,
+		backoff:     DefaultServerErrorBackoff(),
+		sleep:       sleepCtx,
 	}
+}
+
+// WithServerErrorBackoff sets the wait-and-retry applied to a candidate after a provider 5xx.
+func (p *ModelFallbackProvider) WithServerErrorBackoff(b ServerErrorBackoff) *ModelFallbackProvider {
+	p.backoff = b.Normalized()
+	return p
 }
 
 func (p *ModelFallbackProvider) PrimaryProvider() Provider {
@@ -101,6 +113,15 @@ func (p *ModelFallbackProvider) runOrdered(
 			continue
 		}
 		resp, err := call(ctx, entry, req)
+		for retry := 1; err != nil && retry <= p.backoff.Retries && p.isServerError(err); retry++ {
+			delay := p.backoff.Delay(retry)
+			slog.Warn("provider 5xx: backing off before retrying the same candidate",
+				"provider", entry.ProviderName, "model", entry.Model, "retry", retry, "of", p.backoff.Retries, "delay", delay)
+			if sleepErr := p.sleep(ctx, delay); sleepErr != nil {
+				return nil, sleepErr
+			}
+			resp, err = call(ctx, entry, req)
+		}
 		if err == nil {
 			if p.tracker != nil {
 				p.tracker.RecordSuccess(key)
@@ -119,11 +140,23 @@ func (p *ModelFallbackProvider) runOrdered(
 		if p.tracker != nil && classification.Kind == "reason" {
 			p.tracker.RecordFailure(key, classification.Reason)
 		}
+		if classification.Kind == "reason" && classification.Reason == FailoverServerError {
+			slog.Warn("provider 5xx: moving to the next candidate",
+				"provider", entry.ProviderName, "model", entry.Model)
+		}
 		if classification.Kind == "context_overflow" || classification.Reason == FailoverUnknown {
 			return nil, err
 		}
 	}
 	return nil, &FailoverSummaryError{Attempts: attempts}
+}
+
+func (p *ModelFallbackProvider) isServerError(err error) bool {
+	if _, ok := err.(noFallbackAfterStreamError); ok {
+		return false
+	}
+	c := ClassifyHTTPError(p.classifier, err)
+	return c.Kind == "reason" && c.Reason == FailoverServerError
 }
 
 func (p *ModelFallbackProvider) orderedCandidates(requestModel string) []FallbackCandidate {
