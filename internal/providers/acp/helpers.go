@@ -5,6 +5,8 @@ import (
 	"io"
 	"strings"
 	"sync"
+
+	"github.com/nextlevelbuilder/goclaw/internal/secretenv"
 )
 
 // contextKey is the unexported type for context values set by this package.
@@ -27,7 +29,7 @@ func goclawSessionFromCtx(ctx context.Context) string {
 
 // sensitiveEnvPrefixes lists env var prefixes stripped from ACP subprocesses.
 var sensitiveEnvPrefixes = []string{
-	"GOCLAW", "CLAUDE", "ANTHROPIC", "OPENAI",
+	"GOCLAW", "SEAWEEDFS", "CLAUDE", "ANTHROPIC", "OPENAI",
 	"DATABASE", "POSTGRES", "MYSQL", "REDIS", "MONGO",
 	"AWS_", "AZURE_", "GOOGLE_", "GCP_",
 	"GITHUB_", "GH_", "GITLAB_", "BITBUCKET_",
@@ -66,7 +68,7 @@ func filterACPEnv(environ []string) []string {
 			filtered = append(filtered, e)
 			continue
 		}
-		if sensitiveEnvExact[upper] {
+		if sensitiveEnvExact[upper] || secretenv.IsServerKey(key) {
 			continue
 		}
 		skip := false
@@ -82,6 +84,20 @@ func filterACPEnv(environ []string) []string {
 		filtered = append(filtered, e)
 	}
 	return filtered
+}
+
+// filterACPTerminalEnv is filterACPEnv plus the generic credential suffixes: a terminal runs
+// model-chosen commands, while the agent process itself may need an API key of its own.
+func filterACPTerminalEnv(environ []string) []string {
+	var out []string
+	for _, e := range filterACPEnv(environ) {
+		key, _, _ := strings.Cut(e, "=")
+		if secretenv.IsCredentialLikeKey(key) && !allowedEnvExact[strings.ToUpper(key)] {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
 }
 
 // limitedWriter captures up to max bytes of output for diagnostics.

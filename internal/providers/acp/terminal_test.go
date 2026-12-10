@@ -366,3 +366,26 @@ func TestCreateTerminal_InvalidCwd(t *testing.T) {
 		t.Fatal("expected error for cwd outside workspace")
 	}
 }
+
+func TestCreateTerminal_ChildDoesNotInheritServerSecrets(t *testing.T) {
+	t.Setenv("GOCLAW_GATEWAY_TOKEN", "synthetic-gateway-token")
+	t.Setenv("POSTGRES_PASSWORD", "synthetic-pg")
+	t.Setenv("SEAWEEDFS_S3_SECRET_KEY", "synthetic-s3")
+	tb := NewToolBridge(t.TempDir())
+	created, err := tb.createTerminal(CreateTerminalRequest{Command: "env"})
+	if err != nil {
+		t.Fatalf("createTerminal: %v", err)
+	}
+	if _, err := tb.waitForExit(context.Background(), WaitForTerminalExitRequest{TerminalID: created.TerminalID}); err != nil {
+		t.Fatalf("waitForExit: %v", err)
+	}
+	out, _ := tb.terminalOutput(TerminalOutputRequest{TerminalID: created.TerminalID})
+	for _, leak := range []string{"synthetic-gateway-token", "synthetic-pg", "synthetic-s3", "GOCLAW_", "POSTGRES", "SEAWEEDFS_"} {
+		if strings.Contains(out.Output, leak) {
+			t.Errorf("terminal child env contains %q", leak)
+		}
+	}
+	if !strings.Contains(out.Output, "PATH=") {
+		t.Errorf("PATH must still be set:\n%s", out.Output)
+	}
+}
