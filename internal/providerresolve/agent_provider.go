@@ -2,6 +2,8 @@ package providerresolve
 
 import (
 	"fmt"
+	"log/slog"
+	"time"
 
 	"github.com/nextlevelbuilder/goclaw/internal/providers"
 	"github.com/nextlevelbuilder/goclaw/internal/store"
@@ -86,5 +88,21 @@ func ResolveAgentProvider(registry *providers.Registry, agent *store.AgentData) 
 		ProviderName: agent.Provider,
 		Model:        agent.Model,
 		Provider:     baseProvider,
-	}, candidates, fallbackCfg.MaxAttempts, cooldownEnabled), nil
+	}, candidates, fallbackCfg.MaxAttempts, cooldownEnabled).
+		WithServerErrorBackoff(serverErrorBackoff(fallbackCfg)), nil
+}
+
+func serverErrorBackoff(cfg *store.ModelFallbackConfig) providers.ServerErrorBackoff {
+	b := providers.DefaultServerErrorBackoff()
+	if cfg.ServerErrorRetries != nil {
+		b.Retries = *cfg.ServerErrorRetries
+	}
+	if cfg.ServerErrorBackoff != "" {
+		if d, err := time.ParseDuration(cfg.ServerErrorBackoff); err == nil {
+			b.Base = d
+		} else {
+			slog.Warn("model_fallback: invalid server_error_backoff, using default", "value", cfg.ServerErrorBackoff)
+		}
+	}
+	return b
 }

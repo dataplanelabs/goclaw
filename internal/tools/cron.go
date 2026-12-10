@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/nextlevelbuilder/goclaw/internal/store"
@@ -207,6 +208,10 @@ func (t *CronTool) handleAdd(ctx context.Context, args map[string]any, agentID, 
 		return ErrorResult("job object is required for add action")
 	}
 
+	if hasBlockedToolsKey(jobObj) {
+		return ErrorResult(blockedToolsRefusal)
+	}
+
 	name, _ := jobObj["name"].(string)
 	if name == "" {
 		return ErrorResult("job.name is required")
@@ -335,6 +340,18 @@ func (t *CronTool) checkJobOwnership(ctx context.Context, jobID, agentID, userID
 	return job, nil
 }
 
+const blockedToolsRefusal = "blockedTools cannot be set or changed with the cron tool; it is part of the job's configuration and is managed by the operator."
+
+// hasBlockedToolsKey matches the key the way encoding/json does (case-insensitive), so no spelling slips through.
+func hasBlockedToolsKey(m map[string]any) bool {
+	for k := range m {
+		if strings.EqualFold(k, "blockedTools") {
+			return true
+		}
+	}
+	return false
+}
+
 // buildAddPatch collects the create-time fields AddJob doesn't accept directly.
 // wake_heartbeat is applied only when true (legacy behavior); the rest apply
 // whenever the agent supplied them so an explicit false overrides the default.
@@ -376,11 +393,15 @@ func (t *CronTool) handleUpdate(ctx context.Context, args map[string]any, agentI
 	if !ok {
 		return ErrorResult("patch object is required for update action")
 	}
+	if hasBlockedToolsKey(patchObj) {
+		return ErrorResult(blockedToolsRefusal)
+	}
 
 	var patch store.CronJobPatch
 	// Re-marshal and unmarshal to leverage JSON tags
 	patchJSON, _ := json.Marshal(patchObj)
 	json.Unmarshal(patchJSON, &patch)
+	patch.BlockedTools = nil
 
 	// Validate atMs not in the past when updating schedule
 	if patch.Schedule != nil && patch.Schedule.Kind == "at" && patch.Schedule.AtMS != nil {

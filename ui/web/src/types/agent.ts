@@ -132,6 +132,8 @@ export interface ModelFallbackConfig {
   candidates?: ModelFallbackCandidate[];
   max_attempts?: number;
   cooldown_enabled?: boolean;
+  server_error_retries?: number;
+  server_error_backoff?: string;
 }
 
 export interface KgDedupConfig {

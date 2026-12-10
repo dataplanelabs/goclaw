@@ -184,6 +184,10 @@ func (r *Registry) ExecuteWithContext(ctx context.Context, name string, args map
 		return ErrorResult("unknown tool: " + name)
 	}
 
+	if blocked := blockedToolResult(ctx, name, tool.Name()); blocked != nil {
+		return blocked
+	}
+
 	// Inject per-call values into context (immutable — safe for concurrent use)
 	if channel != "" {
 		ctx = WithToolChannel(ctx, channel)

@@ -541,6 +541,12 @@ type ModelFallbackConfig struct {
 	Candidates      []ModelFallbackCandidate `json:"candidates,omitempty" db:"-"`
 	MaxAttempts     int                      `json:"max_attempts,omitempty" db:"-"`
 	CooldownEnabled *bool                    `json:"cooldown_enabled,omitempty" db:"-"`
+	// ServerErrorRetries is how many times a candidate is retried after a provider 5xx
+	// before the next candidate is tried. nil = default (1), 0 = none, capped at 5.
+	ServerErrorRetries *int `json:"server_error_retries,omitempty" db:"-"`
+	// ServerErrorBackoff is the first wait (Go duration, e.g. "10s"); it doubles each
+	// retry and is capped at 30s. Empty = default (10s).
+	ServerErrorBackoff string `json:"server_error_backoff,omitempty" db:"-"`
 }
 
 func (a *AgentData) ParseModelFallback() *ModelFallbackConfig {
@@ -567,6 +573,9 @@ func NormalizeModelFallbackConfig(cfg *ModelFallbackConfig) *ModelFallbackConfig
 		Strategy:        cfg.Strategy,
 		MaxAttempts:     cfg.MaxAttempts,
 		CooldownEnabled: cfg.CooldownEnabled,
+
+		ServerErrorRetries: cfg.ServerErrorRetries,
+		ServerErrorBackoff: strings.TrimSpace(cfg.ServerErrorBackoff),
 	}
 	if out.Strategy == "" {
 		out.Strategy = ModelFallbackStrategyPriority

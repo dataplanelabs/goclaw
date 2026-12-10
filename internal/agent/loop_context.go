@@ -325,6 +325,8 @@ func (l *Loop) injectContext(ctx context.Context, req *RunRequest) (contextSetup
 
 	// Inject agent key into context for tool-level resolution (multiple agents share tool registry)
 	ctx = tools.WithToolAgentKey(ctx, l.id)
+	ctx = tools.WithBlockedTools(ctx, req.BlockedTools)
+	l.warnUnmatchedBlockedTools(req)
 
 	// Inject delivered media tracker so write_file and message tool can coordinate:
 	// write_file(deliver=true) marks paths, message self-send guard checks before allowing.
@@ -402,4 +404,21 @@ func (l *Loop) injectContext(ctx context.Context, req *RunRequest) (contextSetup
 		ctx:                  ctx,
 		resolvedTeamSettings: resolvedTeamSettings,
 	}, nil
+}
+
+// warnUnmatchedBlockedTools logs once per run each blockedTools pattern that matches no registered tool or alias,
+// because a mistyped pattern would otherwise block nothing without a sign.
+func (l *Loop) warnUnmatchedBlockedTools(req *RunRequest) {
+	if len(req.BlockedTools) == 0 || l.tools == nil {
+		return
+	}
+	names := l.tools.List()
+	for alias := range l.tools.Aliases() {
+		names = append(names, alias)
+	}
+	if unmatched := store.UnmatchedBlockedTools(req.BlockedTools, names); len(unmatched) > 0 {
+		slog.Warn("cron.blocked_tools_pattern_matches_no_tool",
+			"agent", l.id, "run", req.RunID, "patterns", unmatched,
+			"hint", "MCP tools are named mcp_<server>__<tool>; a deferred MCP tool is not registered until first used")
+	}
 }

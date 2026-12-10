@@ -99,9 +99,14 @@ func (s *PGCronStore) UpdateJob(ctx context.Context, jobID string, patch store.C
 		updates["write_only_hash"] = *patch.WriteOnlyHash
 	}
 
-	if patch.Message != "" {
+	if patch.Message != "" || patch.BlockedTools != nil {
 		payload := current.Payload
-		payload.Message = patch.Message
+		if patch.Message != "" {
+			payload.Message = patch.Message
+		}
+		if patch.BlockedTools != nil {
+			payload.BlockedTools = store.NormalizeBlockedTools(*patch.BlockedTools)
+		}
 		mergedPayload, err := json.Marshal(payload)
 		if err != nil {
 			return nil, fmt.Errorf("failed to marshal payload for job %s: %w", jobID, err)

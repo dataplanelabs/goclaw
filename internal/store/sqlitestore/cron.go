@@ -168,7 +168,9 @@ func scanCronRow(row cronRowScanner) (*store.CronJob, error) {
 		WriteOnlyHash:       writeOnlyHash,
 
 		InjectTargetHistoryLimit: injectTargetHistoryLimit,
+		BlockedTools:             payload.BlockedTools,
 	}
+	job.Payload.BlockedTools = nil
 
 	if agentID != nil {
 		job.AgentID = agentID.String()

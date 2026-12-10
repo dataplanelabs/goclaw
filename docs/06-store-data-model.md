@@ -77,6 +77,8 @@ Agent rows include `model_fallback`, stored as JSONB in PostgreSQL and TEXT JSON
 - `candidates`: ordered backup provider/model pairs. The primary agent provider/model is not stored in this list.
 - `max_attempts`: optional cap across primary plus fallback candidates.
 - `cooldown_enabled`: temporarily skips recently failing routes when enabled.
+- `server_error_retries`: optional, 0-5 (default 1). Extra tries of the same candidate after a provider 5xx, before the next candidate.
+- `server_error_backoff`: optional Go duration (default `10s`). First wait; it doubles each retry, each wait capped at 30s.
 
 Migration versions:
 
@@ -561,7 +563,7 @@ flowchart TD
 | `traces` | LLM call traces | `agent_id`, `user_id`, `status`, `parent_trace_id`, aggregated token counts |
 | `spans` | Individual operations | `span_type` (llm_call, tool_call, agent, embedding), `parent_span_id` |
 | `skills` | Skill definitions | Content, metadata, grants |
-| `cron_jobs` | Scheduled tasks | `schedule_kind` (at/every/cron), `payload` (JSONB) |
+| `cron_jobs` | Scheduled tasks | `schedule_kind` (at/every/cron), `payload` (JSONB; also holds `blockedTools`, the tool names/globs the registry refuses during this job's runs, returned top-level as `blockedTools`) |
 | `mcp_servers` | MCP server configs | `transport`, `api_key` (encrypted), `tool_prefix` |
 | `custom_tools` | Dynamic tool definitions | `command` (template), `agent_id` (NULL = global), `env` (encrypted) |
 
