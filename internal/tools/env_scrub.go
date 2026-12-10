@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+
+	"github.com/nextlevelbuilder/goclaw/internal/secretenv"
 )
 
 // staticCredentialEnvKeys are always stripped from fall-through exec env.
@@ -31,45 +33,9 @@ var staticCredentialEnvKeys = []string{
 	"CLOUDFLARE_API_TOKEN",
 }
 
-// Server secrets are dropped by name pattern, not by a list, so a variable added
-// to the deployment later (a new DSN, a new storage key) is covered without a code change.
-var (
-	serverEnvPrefixes = []string{"GOCLAW_", "SEAWEEDFS_"}
-	serverEnvContains = []string{"POSTGRES", "DSN"}
-	serverEnvExact    = []string{"PGPASSWORD", "PGPASSFILE"}
-	serverEnvSuffixes = []string{"_PASSWORD", "_SECRET", "_TOKEN", "_API_KEY", "_SECRET_KEY", "_ACCESS_KEY"}
-)
-
-// isServerSecretEnvKey reports whether an inherited env name looks like a gateway secret or connection string.
-// The match is case-insensitive on purpose: a lower-case copy of a secret is still a secret.
-func isServerSecretEnvKey(key string) bool {
-	k := strings.ToUpper(key)
-	for _, p := range serverEnvPrefixes {
-		if strings.HasPrefix(k, p) {
-			return true
-		}
-	}
-	for _, c := range serverEnvContains {
-		if strings.Contains(k, c) {
-			return true
-		}
-	}
-	for _, e := range serverEnvExact {
-		if k == e {
-			return true
-		}
-	}
-	for _, suf := range serverEnvSuffixes {
-		if strings.HasSuffix(k, suf) {
-			return true
-		}
-	}
-	return false
-}
-
 // scrubCredentialEnv returns env with any KEY=VALUE pair removed whose key
 // matches staticCredentialEnvKeys, any key in dynamicKeys, or a server-secret
-// name pattern (isServerSecretEnvKey). The exact-key lists are case-sensitive
+// name pattern (secretenv.IsSecretKey). The exact-key lists are case-sensitive
 // per POSIX; the pattern match is not.
 func scrubCredentialEnv(env []string, dynamicKeys []string) []string {
 	if len(env) == 0 {
@@ -92,7 +58,7 @@ func scrubCredentialEnv(env []string, dynamicKeys []string) []string {
 			out = append(out, kv)
 			continue
 		}
-		if _, drop := deny[kv[:i]]; drop || isServerSecretEnvKey(kv[:i]) {
+		if _, drop := deny[kv[:i]]; drop || secretenv.IsSecretKey(kv[:i]) {
 			continue
 		}
 		out = append(out, kv)
