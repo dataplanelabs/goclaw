@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+
+	"github.com/nextlevelbuilder/goclaw/internal/secretenv"
 )
 
 // staticCredentialEnvKeys are always stripped from fall-through exec env.
@@ -32,8 +34,9 @@ var staticCredentialEnvKeys = []string{
 }
 
 // scrubCredentialEnv returns env with any KEY=VALUE pair removed whose key
-// matches staticCredentialEnvKeys or any key in dynamicKeys. Comparison is
-// case-sensitive per POSIX — env names are case-sensitive.
+// matches staticCredentialEnvKeys, any key in dynamicKeys, or a server-secret
+// name pattern (secretenv.IsSecretKey). The exact-key lists are case-sensitive
+// per POSIX; the pattern match is not.
 func scrubCredentialEnv(env []string, dynamicKeys []string) []string {
 	if len(env) == 0 {
 		return env
@@ -55,7 +58,7 @@ func scrubCredentialEnv(env []string, dynamicKeys []string) []string {
 			out = append(out, kv)
 			continue
 		}
-		if _, drop := deny[kv[:i]]; drop {
+		if _, drop := deny[kv[:i]]; drop || secretenv.IsSecretKey(kv[:i]) {
 			continue
 		}
 		out = append(out, kv)

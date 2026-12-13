@@ -3,6 +3,7 @@ package providers
 import (
 	"encoding/json"
 	"io"
+	"strings"
 	"testing"
 )
 
@@ -121,5 +122,28 @@ func TestBuildStreamJSONInput_NoText(t *testing.T) {
 	}
 	if len(msg.Message.Content) != 1 {
 		t.Errorf("content blocks = %d, want 1 (image only)", len(msg.Message.Content))
+	}
+}
+
+func TestFilterCLIEnv_DropsGatewaySecretsKeepsAuthAndEssentials(t *testing.T) {
+	in := []string{
+		"GOCLAW_GATEWAY_TOKEN=x", "GOCLAW_POSTGRES_DSN=x", "POSTGRES_PASSWORD=x", "SEAWEEDFS_S3_SECRET_KEY=x", "REPORTS_DSN=x",
+		"CLAUDE_SESSION=x", "CLAUDE_CODE_OAUTH_TOKEN=keep", "CLAUDE_CODE_EFFORT_LEVEL=keep",
+		"ANTHROPIC_API_KEY=keep", "PATH=/usr/bin", "HOME=/home/x",
+	}
+	got := map[string]bool{}
+	for _, e := range filterCLIEnv(in) {
+		k, _, _ := strings.Cut(e, "=")
+		got[k] = true
+	}
+	for _, k := range []string{"GOCLAW_GATEWAY_TOKEN", "GOCLAW_POSTGRES_DSN", "POSTGRES_PASSWORD", "SEAWEEDFS_S3_SECRET_KEY", "REPORTS_DSN", "CLAUDE_SESSION"} {
+		if got[k] {
+			t.Errorf("%s must not reach the CLI child", k)
+		}
+	}
+	for _, k := range []string{"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_EFFORT_LEVEL", "ANTHROPIC_API_KEY", "PATH", "HOME"} {
+		if !got[k] {
+			t.Errorf("%s must still reach the CLI child", k)
+		}
 	}
 }

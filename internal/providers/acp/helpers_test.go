@@ -226,3 +226,40 @@ func TestLimitedWriter_ImplementsWriter(t *testing.T) {
 	// compile-time check already in helpers.go but verify via interface assignment
 	var _ interface{ Write([]byte) (int, error) } = (*limitedWriter)(nil)
 }
+
+func envKeys(env []string) map[string]bool {
+	got := map[string]bool{}
+	for _, e := range env {
+		k, _, _ := strings.Cut(e, "=")
+		got[k] = true
+	}
+	return got
+}
+
+func TestFilterACPEnv_DropsServerNamesByPatternButKeepsTheAgentsOwnKey(t *testing.T) {
+	got := envKeys(filterACPEnv([]string{"REPORTS_DSN=x", "SEAWEEDFS_S3_SECRET_KEY=x", "MY_DB_POSTGRES_URL=x", "GEMINI_API_KEY=keep", "GOOGLE_API_KEY=keep", "PATH=/usr/bin"}))
+	for _, k := range []string{"REPORTS_DSN", "SEAWEEDFS_S3_SECRET_KEY", "MY_DB_POSTGRES_URL"} {
+		if got[k] {
+			t.Errorf("%s must be dropped", k)
+		}
+	}
+	for _, k := range []string{"GEMINI_API_KEY", "GOOGLE_API_KEY", "PATH"} {
+		if !got[k] {
+			t.Errorf("%s must be kept for the agent process", k)
+		}
+	}
+}
+
+func TestFilterACPTerminalEnv_AlsoDropsCredentialLikeNames(t *testing.T) {
+	got := envKeys(filterACPTerminalEnv([]string{"REPORTS_DSN=x", "NEW_SERVICE_API_KEY=x", "DB_PASSWORD=x", "SOME_APP_TOKEN=x", "GOOGLE_API_KEY=keep", "PATH=/usr/bin", "TZ=UTC"}))
+	for _, k := range []string{"REPORTS_DSN", "NEW_SERVICE_API_KEY", "DB_PASSWORD", "SOME_APP_TOKEN"} {
+		if got[k] {
+			t.Errorf("%s must be dropped", k)
+		}
+	}
+	for _, k := range []string{"GOOGLE_API_KEY", "PATH", "TZ"} {
+		if !got[k] {
+			t.Errorf("%s must be kept", k)
+		}
+	}
+}

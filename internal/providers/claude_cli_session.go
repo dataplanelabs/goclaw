@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nextlevelbuilder/goclaw/internal/config"
+	"github.com/nextlevelbuilder/goclaw/internal/secretenv"
 )
 
 // validCLIModels lists accepted model aliases for the Claude CLI.
@@ -294,9 +295,11 @@ func ResetCLISession(baseWorkDir, sessionKey string) {
 	}
 }
 
-// filterCLIEnv removes CLAUDE* env vars to prevent nested session conflicts.
+// filterCLIEnv removes CLAUDE* env vars to prevent nested session conflicts and the gateway's own
+// secrets (database, object store, gateway token), since the CLI runs model-chosen commands.
 // Behavioral tuning vars are whitelisted so they can be set system-wide
-// and picked up by claude-cli subprocesses.
+// and picked up by claude-cli subprocesses. Generic credential suffixes are not applied here:
+// the CLI may need a provider key of its own.
 func filterCLIEnv(environ []string) []string {
 	allowed := map[string]bool{
 		"CLAUDE_CODE_OAUTH_TOKEN":               true, // auth
@@ -309,7 +312,11 @@ func filterCLIEnv(environ []string) []string {
 		if before, _, ok := strings.Cut(e, "="); ok {
 			key = before
 		}
-		if strings.HasPrefix(key, "CLAUDE") && !allowed[key] {
+		if allowed[key] {
+			filtered = append(filtered, e)
+			continue
+		}
+		if strings.HasPrefix(key, "CLAUDE") || secretenv.IsServerKey(key) {
 			continue
 		}
 		filtered = append(filtered, e)

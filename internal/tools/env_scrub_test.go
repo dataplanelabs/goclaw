@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -110,5 +111,66 @@ func TestExtractJSONTopKeys_NestedIgnored(t *testing.T) {
 func TestExtractJSONTopKeys_Malformed(t *testing.T) {
 	if keys := extractJSONTopKeys([]byte(`not json`)); keys != nil {
 		t.Fatalf("expected nil on malformed input, got %v", keys)
+	}
+}
+
+// A fall-through exec child must not see gateway secrets or connection strings, whatever their name,
+// and must keep what a command needs to run. Names are synthetic copies of the real deployment's.
+func TestScrubCredentialEnv_DropsServerSecretsByPattern(t *testing.T) {
+	secrets := []string{
+		"GOCLAW_GATEWAY_TOKEN", "GOCLAW_ENCRYPTION_KEY", "GOCLAW_POSTGRES_DSN", "GOCLAW_CONFIG", "GOCLAW_OWNER_IDS",
+		"POSTGRES_PASSWORD", "SEAWEEDFS_S3_ACCESS_KEY", "SEAWEEDFS_S3_SECRET_KEY", "SEAWEEDFS_S3_ENDPOINT",
+		"DATABASE_DSN", "REPORTS_DSN", "PGPASSWORD", "NEW_SERVICE_API_KEY", "SOME_APP_TOKEN", "goclaw_gateway_token",
+	}
+	essentials := []string{
+		"PATH", "HOME", "LANG", "TZ", "USER", "PWD", "TMPDIR", "PYTHONPATH", "NODE_PATH", "NPM_CONFIG_PREFIX",
+		"PIP_CACHE_DIR", "HTTPS_PROXY", "SSL_CERT_FILE", "GPG_KEY", "KUBERNETES_SERVICE_HOST", "VIENEU_MODE",
+	}
+	var in []string
+	for _, k := range secrets {
+		in = append(in, k+"=synthetic-value")
+	}
+	for _, k := range essentials {
+		in = append(in, k+"=ok")
+	}
+	out := scrubCredentialEnv(in, nil)
+	for _, k := range secrets {
+		if envContains(out, k) {
+			t.Errorf("%s must not reach an exec child", k)
+		}
+	}
+	for _, k := range essentials {
+		if !envContains(out, k) {
+			t.Errorf("%s must still reach an exec child", k)
+		}
+	}
+}
+
+// The deny-list path stays: a tool-registered credential key is still dropped, a malformed entry is kept as before.
+func TestScrubCredentialEnv_DynamicAndMalformedUnchanged(t *testing.T) {
+	out := scrubCredentialEnv([]string{"MY_CUSTOM_SECRET_X=1", "KEEP=1", "NOEQUALS"}, []string{"MY_CUSTOM_SECRET_X"})
+	if envContains(out, "MY_CUSTOM_SECRET_X") || !envContains(out, "KEEP") || len(out) != 2 {
+		t.Fatalf("unexpected env: %v", out)
+	}
+}
+
+// The real path: sh -c env in a gateway process that holds the secrets.
+func TestExecHost_ChildDoesNotInheritServerSecrets(t *testing.T) {
+	t.Setenv("GOCLAW_GATEWAY_TOKEN", "synthetic-gateway-token")
+	t.Setenv("GOCLAW_POSTGRES_DSN", "postgres://synthetic:synthetic@db/synthetic")
+	t.Setenv("POSTGRES_PASSWORD", "synthetic-pg")
+	t.Setenv("SEAWEEDFS_S3_SECRET_KEY", "synthetic-s3")
+	tool := NewExecTool(t.TempDir(), false)
+	res := tool.executeOnHost(context.Background(), "env", t.TempDir())
+	if res.IsError {
+		t.Fatalf("exec failed: %s", res.ForLLM)
+	}
+	for _, leak := range []string{"synthetic-gateway-token", "synthetic-gateway", "synthetic-pg", "synthetic-s3", "GOCLAW_", "POSTGRES", "SEAWEEDFS_"} {
+		if strings.Contains(res.ForLLM, leak) {
+			t.Errorf("child env contains %q:\n%s", leak, res.ForLLM)
+		}
+	}
+	if !strings.Contains(res.ForLLM, "PATH=") {
+		t.Errorf("PATH must still be set:\n%s", res.ForLLM)
 	}
 }
