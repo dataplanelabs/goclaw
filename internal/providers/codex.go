@@ -3,7 +3,6 @@ package providers
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -330,15 +329,42 @@ func (p *CodexProvider) processSSEEvent(event *codexSSEEvent, result *ChatRespon
 		}
 
 	case "response.failed":
-		errMsg := "codex: response failed during generation"
+		failed := &CodexResponseFailedError{}
 		if event.Response != nil && event.Response.Error != nil {
-			if event.Response.Error.Message != "" {
-				errMsg = fmt.Sprintf("codex: response failed: %s", event.Response.Error.Message)
-			} else if event.Response.Error.Code != "" {
-				errMsg = fmt.Sprintf("codex: response failed: %s", event.Response.Error.Code)
-			}
+			failed.Code, failed.Message = event.Response.Error.Code, event.Response.Error.Message
 		}
-		return errors.New(errMsg)
+		return failed
 	}
 	return nil
+}
+
+// CodexResponseFailedError is an in-stream response.failed frame.
+type CodexResponseFailedError struct {
+	Code    string
+	Message string
+}
+
+func (e *CodexResponseFailedError) Error() string {
+	switch {
+	case e.Message != "":
+		return "codex: response failed: " + e.Message
+	case e.Code != "":
+		return "codex: response failed: " + e.Code
+	}
+	return "codex: response failed during generation"
+}
+
+// FailoverReason names only capacity failures (rate limit, quota, overload); any other
+// code, such as a bad prompt or context overflow, stays unknown so no fallback fires.
+func (e *CodexResponseFailedError) FailoverReason() FailoverReason {
+	switch e.Code {
+	case "rate_limit_exceeded", "usage_limit_reached":
+		return FailoverRateLimit
+	case "insufficient_quota":
+		return FailoverBilling
+	}
+	if strings.Contains(strings.ToLower(e.Code+" "+e.Message), "overloaded") {
+		return FailoverOverloaded
+	}
+	return FailoverUnknown
 }

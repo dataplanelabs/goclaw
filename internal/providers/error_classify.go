@@ -134,10 +134,19 @@ func (c *DefaultClassifier) Classify(err error, statusCode int, body string) Fai
 	return classifyReason(FailoverUnknown)
 }
 
+// FailoverReasoner is implemented by typed provider errors that know their own failover reason.
+type FailoverReasoner interface {
+	FailoverReason() FailoverReason
+}
+
 // ClassifyHTTPError is a convenience that extracts status + body from an HTTPError.
 func ClassifyHTTPError(classifier ErrorClassifier, err error) FailoverClassification {
 	if err == nil {
 		return classifyReason(FailoverUnknown)
+	}
+	var reasoner FailoverReasoner
+	if errors.As(err, &reasoner) {
+		return classifyReason(reasoner.FailoverReason())
 	}
 	var httpErr *HTTPError
 	if errors.As(err, &httpErr) {

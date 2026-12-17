@@ -2,7 +2,6 @@ package providers
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"strings"
 
@@ -28,6 +27,53 @@ type ChatGPTOAuthRouter struct {
 	defaultProviderName string
 	extraProviderNames  []string
 	strategy            string
+}
+
+// RouteBlock is one pool account the router skipped, with the reason it was blocked.
+type RouteBlock struct {
+	Provider string
+	Reason   string
+}
+
+// RouteUnavailableError means the router has no account to send the request to.
+// Nothing was sent upstream, so the model fallback may take over.
+type RouteUnavailableError struct {
+	Blocked []RouteBlock // empty: no authenticated account is registered
+}
+
+func (e *RouteUnavailableError) Error() string {
+	if len(e.Blocked) == 0 {
+		return "no authenticated chatgpt_oauth providers available"
+	}
+	parts := make([]string, 0, len(e.Blocked))
+	for _, b := range e.Blocked {
+		parts = append(parts, formatRouteBlockReason(b.Provider, b.Reason))
+	}
+	return "no route-eligible chatgpt_oauth providers available: " + strings.Join(parts, ", ")
+}
+
+// FailoverReason picks the reason that sets the cooldown: billing and credential
+// problems last longer, quota exhaustion is rechecked soon.
+func (e *RouteUnavailableError) FailoverReason() FailoverReason {
+	if len(e.Blocked) == 0 {
+		return FailoverAuth
+	}
+	allBilling, allAuth := true, true
+	for _, b := range e.Blocked {
+		allBilling = allBilling && b.Reason == "billing"
+		switch b.Reason {
+		case "reauth", "forbidden", "needs_setup", "disabled":
+		default:
+			allAuth = false
+		}
+	}
+	switch {
+	case allBilling:
+		return FailoverBilling
+	case allAuth:
+		return FailoverAuth
+	}
+	return FailoverRateLimit
 }
 
 type chatGPTOAuthRouteCandidate struct {
@@ -133,7 +179,7 @@ func (p *ChatGPTOAuthRouter) call(ctx context.Context, fn func(Provider) (*ChatR
 func (p *ChatGPTOAuthRouter) orderedProviders(ctx context.Context, modality string, advance bool) ([]Provider, error) {
 	candidates := p.routeCandidates(ctx)
 	if len(candidates) == 0 {
-		return nil, fmt.Errorf("no authenticated chatgpt_oauth providers available")
+		return nil, &RouteUnavailableError{}
 	}
 
 	if p.strategy == chatGPTOAuthStrategyPriorityOrder {
@@ -142,13 +188,13 @@ func (p *ChatGPTOAuthRouter) orderedProviders(ctx context.Context, modality stri
 
 	healthy := make([]Provider, 0, len(candidates))
 	unknown := make([]Provider, 0, len(candidates))
-	blocked := make([]string, 0, len(candidates))
+	blocked := make([]RouteBlock, 0, len(candidates))
 	for _, candidate := range candidates {
 		switch candidate.eligibility.Class {
 		case RouteEligibilityHealthy:
 			healthy = append(healthy, candidate.provider)
 		case RouteEligibilityBlocked:
-			blocked = append(blocked, formatRouteBlockReason(candidate.provider.Name(), candidate.eligibility.Reason))
+			blocked = append(blocked, RouteBlock{Provider: candidate.provider.Name(), Reason: candidate.eligibility.Reason})
 		default:
 			unknown = append(unknown, candidate.provider)
 		}
@@ -161,7 +207,7 @@ func (p *ChatGPTOAuthRouter) orderedProviders(ctx context.Context, modality stri
 		fallback = nil
 	}
 	if len(active) == 0 {
-		return nil, fmt.Errorf("no route-eligible chatgpt_oauth providers available: %s", strings.Join(blocked, ", "))
+		return nil, &RouteUnavailableError{Blocked: blocked}
 	}
 	if p.strategy != chatGPTOAuthStrategyRoundRobin || len(active) == 1 {
 		ordered := append([]Provider(nil), active...)
@@ -180,16 +226,16 @@ func (p *ChatGPTOAuthRouter) orderedProviders(ctx context.Context, modality stri
 
 func (p *ChatGPTOAuthRouter) priorityOrderedProviders(candidates []chatGPTOAuthRouteCandidate) ([]Provider, error) {
 	ordered := make([]Provider, 0, len(candidates))
-	blocked := make([]string, 0, len(candidates))
+	blocked := make([]RouteBlock, 0, len(candidates))
 	for _, candidate := range candidates {
 		if candidate.eligibility.Class == RouteEligibilityBlocked {
-			blocked = append(blocked, formatRouteBlockReason(candidate.provider.Name(), candidate.eligibility.Reason))
+			blocked = append(blocked, RouteBlock{Provider: candidate.provider.Name(), Reason: candidate.eligibility.Reason})
 			continue
 		}
 		ordered = append(ordered, candidate.provider)
 	}
 	if len(ordered) == 0 {
-		return nil, fmt.Errorf("no route-eligible chatgpt_oauth providers available: %s", strings.Join(blocked, ", "))
+		return nil, &RouteUnavailableError{Blocked: blocked}
 	}
 	return ordered, nil
 }
