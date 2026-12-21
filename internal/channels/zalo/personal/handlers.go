@@ -239,7 +239,7 @@ func extractQuoteMedia(rawQuote json.RawMessage) (string, string) {
 		slog.Warn("zalo_personal.quote.media_download_failed", "url", url, "err", err)
 		return "", ""
 	}
-	mimeType := media.DetectMIMEType(filePath)
+	mimeType := media.DetectFileMIMEType(filePath)
 	mediaKind := media.MediaKindFromMime(mimeType)
 	// Force image kind for known image-type quotes when MIME sniff fails.
 	if mediaKind != media.TypeImage && q.CliMsgType == 2 {
@@ -699,7 +699,12 @@ func extractContentAndMedia(content protocol.Content) (string, []string) {
 
 func extractAttachment(content protocol.Content, att *protocol.Attachment) (string, []string) {
 	url := att.BestMediaURL()
-	filePath, err := downloadFile(context.Background(), url)
+	// Title is the file name of a shared file, but only a caption on an image.
+	nameHint := ""
+	if !att.IsImage() {
+		nameHint = att.Title
+	}
+	filePath, err := downloadFileNamed(context.Background(), url, nameHint)
 	if err != nil {
 		slog.Warn("zalo_personal: failed to download attachment", "url", url, "type", att.Type, "error", err)
 		// Surface the real reason so the agent can tell the user (e.g. "too large")
@@ -707,7 +712,7 @@ func extractAttachment(content protocol.Content, att *protocol.Attachment) (stri
 		return attachmentUnavailableText(att, err), nil
 	}
 
-	mimeType := media.DetectMIMEType(filePath)
+	mimeType := media.DetectFileMIMEType(filePath)
 	mediaKind := media.MediaKindFromMime(mimeType)
 	// att.Type from zca-js (e.g. "photo") is a more reliable kind hint than
 	// MIME sniffing on tokenized CDN paths.
@@ -770,11 +775,17 @@ var downloadRetryConfig = providers.RetryConfig{
 // still apply on every attempt. Uses the shared providers.RetryDo helper for
 // consistent retry semantics across the codebase.
 func downloadFile(ctx context.Context, fileURL string) (string, error) {
+	return downloadFileNamed(ctx, fileURL, "")
+}
+
+// downloadFileNamed is downloadFile with the attachment's file name, used for the saved
+// file's extension when the URL has none.
+func downloadFileNamed(ctx context.Context, fileURL, nameHint string) (string, error) {
 	if err := tools.CheckSSRF(fileURL); err != nil {
 		return "", fmt.Errorf("ssrf check: %w", err)
 	}
 	return providers.RetryDo(ctx, downloadRetryConfig, func() (string, error) {
-		return doDownload(ctx, fileURL)
+		return doDownloadNamed(ctx, fileURL, nameHint)
 	})
 }
 
@@ -782,6 +793,13 @@ func downloadFile(ctx context.Context, fileURL string) (string, error) {
 // Status-code failures are wrapped as *providers.HTTPError so RetryDo's
 // classifier handles 5xx/429 + Retry-After header uniformly.
 func doDownload(ctx context.Context, fileURL string) (string, error) {
+	return doDownloadNamed(ctx, fileURL, "")
+}
+
+// doDownloadNamed saves the file with an extension taken, in order, from the URL path, the
+// attachment name, then the downloaded content. Zalo file URLs are token paths with no
+// extension, and a ".bin" name makes every later MIME decision application/octet-stream.
+func doDownloadNamed(ctx context.Context, fileURL, nameHint string) (string, error) {
 	client := &http.Client{Timeout: downloadTimeout}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fileURL, nil)
 	if err != nil {
@@ -811,6 +829,10 @@ func doDownload(ctx context.Context, fileURL string) (string, error) {
 	}
 	ext := filepath.Ext(path)
 	if ext == "" || len(ext) > 5 {
+		ext = extFromAttachmentName(nameHint)
+	}
+	sniffExt := ext == ""
+	if sniffExt {
 		ext = ".bin"
 	}
 
@@ -818,9 +840,8 @@ func doDownload(ctx context.Context, fileURL string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("create temp: %w", err)
 	}
-	defer tmpFile.Close()
-
 	written, err := io.Copy(tmpFile, io.LimitReader(resp.Body, maxMediaBytes+1))
+	closeErr := tmpFile.Close()
 	if err != nil {
 		os.Remove(tmpFile.Name())
 		return "", fmt.Errorf("save: %w", err)
@@ -829,6 +850,41 @@ func doDownload(ctx context.Context, fileURL string) (string, error) {
 		os.Remove(tmpFile.Name())
 		return "", fmt.Errorf("%w: %d bytes (max %d)", errFileTooLarge, written, maxMediaBytes)
 	}
+	if closeErr != nil {
+		os.Remove(tmpFile.Name())
+		return "", fmt.Errorf("save: %w", closeErr)
+	}
 
+	if sniffExt {
+		if sniffed := media.ExtForSniffedMIME(media.SniffMIMEType(tmpFile.Name())); sniffed != "" {
+			renamed := strings.TrimSuffix(tmpFile.Name(), ".bin") + sniffed
+			if os.Rename(tmpFile.Name(), renamed) == nil {
+				return renamed, nil
+			}
+		}
+	}
 	return tmpFile.Name(), nil
+}
+
+// extFromAttachmentName returns the extension of a shared file's name ("CV.pdf" -> ".pdf"), or ""
+// when the name has none or does not look like a file name (a caption such as "v2.0").
+func extFromAttachmentName(name string) string {
+	ext := strings.ToLower(filepath.Ext(filepath.Base(strings.TrimSpace(name))))
+	if len(ext) < 2 || len(ext) > 6 {
+		return ""
+	}
+	hasLetter := false
+	for _, r := range ext[1:] {
+		switch {
+		case r >= 'a' && r <= 'z':
+			hasLetter = true
+		case r >= '0' && r <= '9':
+		default:
+			return ""
+		}
+	}
+	if !hasLetter {
+		return ""
+	}
+	return ext
 }
