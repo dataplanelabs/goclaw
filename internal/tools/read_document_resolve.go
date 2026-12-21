@@ -5,11 +5,11 @@ import (
 	"encoding/base64"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 
+	mediapkg "github.com/nextlevelbuilder/goclaw/internal/channels/media"
 	"github.com/nextlevelbuilder/goclaw/internal/providers"
 )
 
@@ -60,6 +60,9 @@ func (t *ReadDocumentTool) resolveDocumentFile(ctx context.Context, mediaID stri
 	mime = ref.MimeType
 	if mime == "" || mime == "application/octet-stream" {
 		mime = mimeFromDocExt(filepath.Ext(p))
+	}
+	if mime == "application/octet-stream" {
+		mime = sniffDocMIME(p)
 	}
 
 	return p, mime, nil
@@ -125,10 +128,10 @@ func (t *ReadDocumentTool) callProvider(ctx context.Context, cp credentialProvid
 }
 
 // resolveUploadedDoc finds a document in the session .uploads/ folder by media_id when it's
-// no longer in the conversation refs. Uploads are stored as <media_id>.bin (the conversation
-// tag's id carries no extension), so match the full name OR the stem. Path-bounded +
+// no longer in the conversation refs. Match the upload's full name OR its stem (the tag's id has no extension). Path-bounded +
 // hardlink-checked like uploadsImageRefs; MIME sniffed from content since .bin has no ext.
 func resolveUploadedDoc(ctx context.Context, mediaID string) (path, mime string, ok bool) {
+	mediaID = uploadsNameFromPath(ctx, mediaID)
 	if mediaID == "" || strings.ContainsAny(mediaID, `/\`) || strings.Contains(mediaID, "..") {
 		return "", "", false
 	}
@@ -166,17 +169,37 @@ func resolveUploadedDoc(ctx context.Context, mediaID string) (path, mime string,
 	return "", "", false
 }
 
+// uploadsNameFromPath reduces a path to a direct child of this workspace's .uploads/ to its name; anything else is returned unchanged.
+func uploadsNameFromPath(ctx context.Context, mediaID string) string {
+	if !strings.ContainsAny(mediaID, `/\`) {
+		return mediaID
+	}
+	workspace := ToolWorkspaceFromCtx(ctx)
+	if workspace == "" {
+		return mediaID
+	}
+	p := filepath.Clean(mediaID)
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(workspace, p)
+	}
+	uploads := filepath.Join(workspace, ".uploads")
+	if filepath.Dir(p) != uploads {
+		realDir, err1 := filepath.EvalSymlinks(filepath.Dir(p))
+		realUploads, err2 := filepath.EvalSymlinks(uploads)
+		if err1 != nil || err2 != nil || realDir != realUploads {
+			return mediaID
+		}
+	}
+	return filepath.Base(p)
+}
+
 // sniffDocMIME detects a document MIME from its leading bytes (e.g. %PDF -> application/pdf)
 // for extensionless .bin uploads; falls back to application/octet-stream.
 func sniffDocMIME(path string) string {
-	f, err := os.Open(path)
-	if err != nil {
-		return "application/octet-stream"
+	if m := mediapkg.SniffMIMEType(path); m != "" {
+		return m
 	}
-	defer f.Close()
-	buf := make([]byte, 512)
-	n, _ := f.Read(buf)
-	return http.DetectContentType(buf[:n])
+	return "application/octet-stream"
 }
 
 // mimeFromDocExt returns MIME type for document file extensions.

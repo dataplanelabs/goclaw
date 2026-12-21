@@ -117,6 +117,8 @@ func ExtFromMime(mime string) string {
 		return ".docx"
 	case mime == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
 		return ".xlsx"
+	case mime == "application/vnd.openxmlformats-officedocument.presentationml.presentation":
+		return ".pptx"
 	default:
 		return ""
 	}

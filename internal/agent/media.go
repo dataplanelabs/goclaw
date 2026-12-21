@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/nextlevelbuilder/goclaw/internal/bus"
+	channelmedia "github.com/nextlevelbuilder/goclaw/internal/channels/media"
 	"github.com/nextlevelbuilder/goclaw/internal/media"
 	"github.com/nextlevelbuilder/goclaw/internal/providers"
 )
@@ -214,6 +215,12 @@ func (l *Loop) persistMedia(sessionKey string, files []bus.MediaFile, workspace,
 				mime = inferred
 			} else if mime == "" {
 				mime = mimeFromExt(filepath.Ext(f.Path))
+			}
+		}
+		if mime == "" || mime == "application/octet-stream" {
+			// The sniffer says text/plain for any printable bytes, so it is not evidence.
+			if s := channelmedia.SniffMIMEType(f.Path); s != "text/plain" && channelmedia.ExtForSniffedMIME(s) != "" {
+				mime = s
 			}
 		}
 		kind := mediaKindFromMime(mime)
