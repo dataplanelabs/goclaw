@@ -218,7 +218,7 @@ func (l *Loop) persistMedia(sessionKey string, files []bus.MediaFile, workspace,
 			}
 		}
 		if mime == "" || mime == "application/octet-stream" {
-			// Plain text is what the sniffer reports for any unprintable-free bytes: not evidence.
+			// The sniffer says text/plain for any printable bytes, so it is not evidence.
 			if s := channelmedia.SniffMIMEType(f.Path); s != "text/plain" && channelmedia.ExtForSniffedMIME(s) != "" {
 				mime = s
 			}

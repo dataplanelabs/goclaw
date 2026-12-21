@@ -770,16 +770,12 @@ var downloadRetryConfig = providers.RetryConfig{
 	Jitter:   0.1,
 }
 
-// downloadFile downloads a URL to a temp file with retry on transient errors
-// (DNS cold-miss SERVFAIL, network glitches, 5xx). SSRF + size + timeout limits
-// still apply on every attempt. Uses the shared providers.RetryDo helper for
-// consistent retry semantics across the codebase.
+// downloadFile downloads a URL to a temp file, retrying transient errors; SSRF, size and timeout limits apply on every attempt.
 func downloadFile(ctx context.Context, fileURL string) (string, error) {
 	return downloadFileNamed(ctx, fileURL, "")
 }
 
-// downloadFileNamed is downloadFile with the attachment's file name, used for the saved
-// file's extension when the URL has none.
+// downloadFileNamed is downloadFile with the attachment name, which supplies the extension when the URL has none.
 func downloadFileNamed(ctx context.Context, fileURL, nameHint string) (string, error) {
 	if err := tools.CheckSSRF(fileURL); err != nil {
 		return "", fmt.Errorf("ssrf check: %w", err)
@@ -789,16 +785,12 @@ func downloadFileNamed(ctx context.Context, fileURL, nameHint string) (string, e
 	})
 }
 
-// doDownload performs a single HTTP GET → temp file. Returns the local path.
-// Status-code failures are wrapped as *providers.HTTPError so RetryDo's
-// classifier handles 5xx/429 + Retry-After header uniformly.
+// doDownload is doDownloadNamed without a name hint.
 func doDownload(ctx context.Context, fileURL string) (string, error) {
 	return doDownloadNamed(ctx, fileURL, "")
 }
 
-// doDownloadNamed saves the file with an extension taken, in order, from the URL path, the
-// attachment name, then the downloaded content. Zalo file URLs are token paths with no
-// extension, and a ".bin" name makes every later MIME decision application/octet-stream.
+// doDownloadNamed does one GET to a temp file, named by URL extension, then nameHint, then content; status failures are *providers.HTTPError for RetryDo.
 func doDownloadNamed(ctx context.Context, fileURL, nameHint string) (string, error) {
 	client := &http.Client{Timeout: downloadTimeout}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fileURL, nil)
@@ -858,7 +850,9 @@ func doDownloadNamed(ctx context.Context, fileURL, nameHint string) (string, err
 	if sniffExt {
 		if sniffed := media.ExtForSniffedMIME(media.SniffMIMEType(tmpFile.Name())); sniffed != "" {
 			renamed := strings.TrimSuffix(tmpFile.Name(), ".bin") + sniffed
-			if os.Rename(tmpFile.Name(), renamed) == nil {
+			// Link, not Rename: never replace a file another download already owns.
+			if os.Link(tmpFile.Name(), renamed) == nil {
+				os.Remove(tmpFile.Name())
 				return renamed, nil
 			}
 		}
@@ -866,8 +860,7 @@ func doDownloadNamed(ctx context.Context, fileURL, nameHint string) (string, err
 	return tmpFile.Name(), nil
 }
 
-// extFromAttachmentName returns the extension of a shared file's name ("CV.pdf" -> ".pdf"), or ""
-// when the name has none or does not look like a file name (a caption such as "v2.0").
+// extFromAttachmentName returns the extension of a file name, or "" for a caption such as "v2.0".
 func extFromAttachmentName(name string) string {
 	ext := strings.ToLower(filepath.Ext(filepath.Base(strings.TrimSpace(name))))
 	if len(ext) < 2 || len(ext) > 6 {

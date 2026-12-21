@@ -15,9 +15,7 @@ const (
 	mimePPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 )
 
-// SniffMIMEType reports a file's type from its leading bytes, for files whose name says nothing
-// (a CDN token path saved as .bin). It tells Office files from plain zips. Returns
-// application/octet-stream when the content is not recognised and "" when the file cannot be read.
+// SniffMIMEType reports a file's type from its leading bytes, telling Office files from plain zips; "" when unreadable.
 func SniffMIMEType(path string) string {
 	f, err := os.Open(path)
 	if err != nil {
@@ -56,8 +54,7 @@ func officeZipMIME(path string) string {
 	return "application/zip"
 }
 
-// DetectFileMIMEType is DetectMIMEType for a file on disk: the extension decides when it names a
-// known type, and the content decides when it does not.
+// DetectFileMIMEType is DetectMIMEType for a file on disk, falling back to the content when the extension says nothing.
 func DetectFileMIMEType(path string) string {
 	if m := DetectMIMEType(path); m != octetStream {
 		return m
@@ -68,7 +65,7 @@ func DetectFileMIMEType(path string) string {
 	return octetStream
 }
 
-// ExtForSniffedMIME returns the file extension for a type SniffMIMEType can return, or "".
+// ExtForSniffedMIME returns the extension for a type SniffMIMEType can return, or "".
 func ExtForSniffedMIME(mimeType string) string {
 	switch mimeType {
 	case "application/pdf":
@@ -95,8 +92,6 @@ func ExtForSniffedMIME(mimeType string) string {
 		return ".mp4"
 	case "audio/mpeg":
 		return ".mp3"
-	case "audio/ogg":
-		return ".ogg"
 	case "text/plain":
 		return ".txt"
 	}

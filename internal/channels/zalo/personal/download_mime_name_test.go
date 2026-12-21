@@ -24,7 +24,7 @@ func TestDoDownloadNamed_ExtensionSources(t *testing.T) {
 		{"a caption that is not a file name is ignored, content decides", "/f/3c9a41d7e2b8", "v2.0 final", pdfBytes, ".pdf", "application/pdf"},
 		{"a name with an unusable extension is ignored", "/f/3c9a41d7e2b8", "ok. thanks", pngBytes, ".png", "image/png"},
 		{"unknown content stays .bin", "/f/3c9a41d7e2b8", "", []byte{0x00, 0x01, 0xff, 0xfe, 0x00}, ".bin", "application/octet-stream"},
-		{"a vietnamese file name works", "/f/3c9a41d7e2b8", "13.11.2026 ĐẠI PHÁT 2020.pdf", pdfBytes, ".pdf", "application/pdf"},
+		{"a vietnamese file name works", "/f/3c9a41d7e2b8", "13.11.2026 Công ty Ví Dụ 2020.pdf", pdfBytes, ".pdf", "application/pdf"},
 		{"query string is not part of the extension", "/f/3c9a41d7e2b8?name=x.zip", "", pdfBytes, ".pdf", "application/pdf"},
 	}
 	for _, tc := range cases {

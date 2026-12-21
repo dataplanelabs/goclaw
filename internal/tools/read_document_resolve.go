@@ -128,8 +128,7 @@ func (t *ReadDocumentTool) callProvider(ctx context.Context, cp credentialProvid
 }
 
 // resolveUploadedDoc finds a document in the session .uploads/ folder by media_id when it's
-// no longer in the conversation refs. Uploads are stored as <media_id>.bin (the conversation
-// tag's id carries no extension), so match the full name OR the stem. Path-bounded +
+// no longer in the conversation refs. Match the upload's full name OR its stem (the tag's id has no extension). Path-bounded +
 // hardlink-checked like uploadsImageRefs; MIME sniffed from content since .bin has no ext.
 func resolveUploadedDoc(ctx context.Context, mediaID string) (path, mime string, ok bool) {
 	mediaID = uploadsNameFromPath(ctx, mediaID)
@@ -170,9 +169,7 @@ func resolveUploadedDoc(ctx context.Context, mediaID string) (path, mime string,
 	return "", "", false
 }
 
-// uploadsNameFromPath turns a path to a direct child of this workspace's .uploads/ (absolute, or
-// relative to the workspace) into the bare name, which is what the agent passes as media_id when
-// it has only seen the file's path. Any other value is returned unchanged for the name checks.
+// uploadsNameFromPath reduces a path to a direct child of this workspace's .uploads/ to its name; anything else is returned unchanged.
 func uploadsNameFromPath(ctx context.Context, mediaID string) string {
 	if !strings.ContainsAny(mediaID, `/\`) {
 		return mediaID
