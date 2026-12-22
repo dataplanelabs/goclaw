@@ -15,8 +15,10 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/nextlevelbuilder/goclaw/internal/sandbox"
 	"github.com/nextlevelbuilder/goclaw/internal/store"
 	"golang.org/x/text/unicode/norm"
@@ -58,6 +60,10 @@ type ExecTool struct {
 	// Per-agent overrides from context (store.WithShellDenyGroups) win per-key.
 	// Updated at startup and via TopicConfigChanged pub/sub for runtime reload.
 	globalDenyGroups map[string]bool
+
+	skillsDataDir string                                  // data dir whose tenants/<tenant>/skills-store/ the calling tenant may read
+	slugLookup    func(context.Context, uuid.UUID) string // tenant id -> slug, for runs that carry only the id
+	slugCache     sync.Map                                // uuid.UUID -> cachedSlug
 }
 
 // SetGlobalShellDenyGroups replaces the global shell deny-group toggles. The
@@ -139,6 +145,12 @@ func (t *ExecTool) DenyPaths(paths ...string) {
 		t.pathDenyRoots = append(t.pathDenyRoots, p)
 	}
 }
+
+// SetSkillsDataDir lets exec read the calling tenant's own dataDir/tenants/<tenant>/skills-store, nothing else there.
+func (t *ExecTool) SetSkillsDataDir(dataDir string) { t.skillsDataDir = dataDir }
+
+// SetTenantSlugLookup resolves a tenant slug from its id, since channel, cron and team runs carry no slug in ctx.
+func (t *ExecTool) SetTenantSlugLookup(fn func(context.Context, uuid.UUID) string) { t.slugLookup = fn }
 
 // AllowPathExemptions adds path prefixes that exempt a command from deny pattern matches.
 // Each shell argument is checked individually — commands like "cat .goclaw/skills-store/tool.py"
@@ -265,13 +277,17 @@ func (t *ExecTool) Execute(ctx context.Context, args map[string]any) *Result {
 					continue // field doesn't trigger this deny pattern
 				}
 				matchingFields++
-				if matchesAnyPathExemption(clean, exemptions, pathBaseDir) {
+				if fieldPathsExempt(clean, pattern, exemptions, pathBaseDir) {
 					exemptFields++
 				}
 			}
 			// Exempt only if at least one field matched AND all matched fields are exempt.
 			if matchingFields > 0 && exemptFields == matchingFields {
 				exempt = true
+			}
+			// A command that climbs out of an allowed prefix can be split across words ('<dir>' + '/../x').
+			if exempt && pathTraversal.MatchString(normalizedCommand) {
+				exempt = false
 			}
 			if exempt {
 				continue

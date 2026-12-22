@@ -9,6 +9,12 @@ RUNTIME_DIR="/app/data/.runtime"
 # The app starts fine without .runtime; package installs will fail gracefully.
 mkdir -p "$RUNTIME_DIR/pip" "$RUNTIME_DIR/npm-global/lib" "$RUNTIME_DIR/pip-cache" "$RUNTIME_DIR/bin" || true
 
+# A pip dir built for another Python/libc (e.g. left by an Alpine image) shadows the image's
+# working packages with native modules that cannot load; move it aside before anything uses it.
+if [ -x /app/pip-abi-guard.sh ]; then
+  /app/pip-abi-guard.sh "$RUNTIME_DIR" || true
+fi
+
 # Fix .runtime ownership for split root/goclaw access.
 # .runtime itself must be root-owned so pkg-helper (root) can write apk-packages.
 # Subdirs pip/, npm-global/, pip-cache/ must be goclaw-owned for runtime installs.
