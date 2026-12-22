@@ -1,0 +1,129 @@
+package tools
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/nextlevelbuilder/goclaw/internal/store"
+)
+
+// gatewayExecTool mirrors the exec wiring in cmd/gateway_setup.go.
+func gatewayExecTool(t *testing.T) (*ExecTool, string, string) {
+	t.Helper()
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	workspaceRoot := filepath.Join(root, "workspace")
+	workspace := filepath.Join(workspaceRoot, "tenants", "tenant-a", "chat-1")
+	tool := NewExecTool(workspaceRoot, true)
+	tool.DenyPaths(dataDir, ".goclaw/")
+	tool.AllowPathExemptions(
+		".goclaw/skills-store/",
+		filepath.Join(dataDir, "skills-store")+"/",
+	)
+	tool.SetSkillsDataDir(dataDir)
+	return tool, dataDir, workspace
+}
+
+func execDenied(t *testing.T, tool *ExecTool, workspace, command string) bool {
+	t.Helper()
+	ctx := WithToolWorkspace(context.Background(), workspace)
+	res := tool.Execute(ctx, map[string]any{"command": command})
+	return res.IsError && strings.Contains(res.ForLLM, "command denied by safety policy")
+}
+
+// The agent runs the same python body twice; the asset path is the same skill file. One run was
+// denied by the /app/data pattern and one was not (trace 01a29790), so the verdict must not
+// depend on how the command is spelled.
+func TestExecSkillAssetPath_VerdictDoesNotDependOnSpelling(t *testing.T) {
+	tool, dataDir, workspace := gatewayExecTool(t)
+	logo := filepath.Join(dataDir, "tenants", "tenant-a", "skills-store", "report-demo", "1", "assets", "logo.jpg")
+
+	spellings := map[string]string{
+		"assignment inside a heredoc body": "mkdir -p generated/offer && python3 - <<'PY'\nlogo='" + logo + "'\nprint(logo)\nPY",
+		"call argument inside a heredoc":   "/usr/bin/python3 - <<'PY'\nprint(open('" + logo + "', 'rb').read(1))\nPY",
+		"plain argument":                   "ls -l " + logo,
+		"double-quoted call":               "python3 - <<'PY'\nprint(len(\"" + logo + "\"))\nPY",
+	}
+	verdicts := map[string]bool{}
+	for name, cmd := range spellings {
+		verdicts[name] = execDenied(t, tool, workspace, cmd)
+	}
+	first := verdicts["plain argument"]
+	for name, denied := range verdicts {
+		if denied != first {
+			t.Errorf("%s: denied=%v, but a plain argument naming the same file is denied=%v", name, denied, first)
+		}
+	}
+}
+
+// A skill's own assets are readable by exec of the same tenant; nothing else under the data dir is.
+func TestExecDataDir_OnlyTheTenantsSkillAssetsAreReadable(t *testing.T) {
+	tool, dataDir, workspace := gatewayExecTool(t)
+	assets := filepath.Join(dataDir, "tenants", "tenant-a", "skills-store", "report-demo", "1", "assets", "logo.jpg")
+
+	if execDenied(t, tool, workspace, "ls -l "+assets) {
+		t.Errorf("own skill asset must be readable")
+	}
+	for name, p := range map[string]string{
+		"other tenant skill asset": filepath.Join(dataDir, "tenants", "tenant-b", "skills-store", "report-demo", "1", "assets", "logo.jpg"),
+		"other tenant workspace":   filepath.Join(dataDir, "tenants", "tenant-b", "workspace", "notes.txt"),
+		"own tenant non-skill":     filepath.Join(dataDir, "tenants", "tenant-a", "secrets.json"),
+		"runtime pip":              filepath.Join(dataDir, ".runtime", "pip", "x.py"),
+		"database file":            filepath.Join(dataDir, "goclaw.db"),
+		"config":                   filepath.Join(dataDir, "config.json"),
+		"traversal out of assets":  assets + "/../../../../../goclaw.db",
+	} {
+		if !execDenied(t, tool, workspace, "cat "+p) {
+			t.Errorf("%s must stay denied: cat %s", name, p)
+		}
+		if !execDenied(t, tool, workspace, "python3 - <<'PY'\nprint(open('"+p+"').read())\nPY") {
+			t.Errorf("%s must stay denied inside a heredoc", name)
+		}
+	}
+}
+
+// One word naming an allowed asset and a protected file is still denied.
+func TestExecDataDir_AllowedPathDoesNotShieldAProtectedOneInTheSameWord(t *testing.T) {
+	tool, dataDir, workspace := gatewayExecTool(t)
+	own := filepath.Join(dataDir, "tenants", "tenant-a", "skills-store", "report-demo", "1", "assets", "logo.jpg")
+	cmd := "python3 - <<'PY'\nprint(open('" + own + "'), open('" + filepath.Join(dataDir, "goclaw.db") + "'))\nPY"
+	if !execDenied(t, tool, workspace, cmd) {
+		t.Errorf("a protected path next to an allowed one must still be denied")
+	}
+}
+
+// A channel run carries the tenant slug in ctx or only a workspace under tenants/<segment>;
+// a run with neither gets no tenant skills-store at all.
+func TestExecDataDir_TenantComesFromCtxOrWorkspace(t *testing.T) {
+	tool, dataDir, workspace := gatewayExecTool(t)
+	assetOf := func(tenant string) string {
+		return filepath.Join(dataDir, "tenants", tenant, "skills-store", "s", "1", "assets", "a.png")
+	}
+
+	slugCtx := store.WithTenantSlug(WithToolWorkspace(context.Background(), filepath.Join(t.TempDir(), "elsewhere")), "tenant-b")
+	if res := tool.Execute(slugCtx, map[string]any{"command": "ls " + assetOf("tenant-b")}); strings.Contains(res.ForLLM, "denied by safety policy") {
+		t.Errorf("slug in ctx: own skills-store must be readable: %s", res.ForLLM)
+	}
+	if res := tool.Execute(slugCtx, map[string]any{"command": "ls " + assetOf("tenant-a")}); !strings.Contains(res.ForLLM, "denied by safety policy") {
+		t.Errorf("slug in ctx: another tenant's skills-store must be denied")
+	}
+
+	if execDenied(t, tool, workspace, "ls "+assetOf("tenant-a")) {
+		t.Errorf("workspace under tenants/tenant-a: own skills-store must be readable")
+	}
+	if !execDenied(t, tool, workspace, "ls "+assetOf("tenant-b")) {
+		t.Errorf("workspace under tenants/tenant-a: tenant-b skills-store must be denied")
+	}
+
+	bare := WithToolWorkspace(context.Background(), t.TempDir())
+	if res := tool.Execute(bare, map[string]any{"command": "ls " + assetOf("tenant-a")}); !strings.Contains(res.ForLLM, "denied by safety policy") {
+		t.Errorf("no tenant in ctx or workspace: tenant skills-store must be denied")
+	}
+
+	hostile := store.WithTenantSlug(bare, "../..")
+	if res := tool.Execute(hostile, map[string]any{"command": "ls " + filepath.Join(dataDir, "goclaw.db")}); !strings.Contains(res.ForLLM, "denied by safety policy") {
+		t.Errorf("a traversal slug must not widen the exemption")
+	}
+}

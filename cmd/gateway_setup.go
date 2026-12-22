@@ -254,8 +254,9 @@ func setupToolRegistry(
 			et.AllowPathExemptions(
 				".goclaw/skills-store/",
 				filepath.Join(dataDir, "skills-store")+"/",
-				filepath.Join(dataDir, "tenants")+"/",
 			)
+			// Each tenant's skills run from its own tenants/<tenant>/skills-store/, never another tenant's.
+			et.SetSkillsDataDir(dataDir)
 			// Harden: block access to internal workspace files via shell commands.
 			// Prevents `cat ../config.json`, `cat memory.db` etc. from user workspaces.
 			et.DenyPaths(

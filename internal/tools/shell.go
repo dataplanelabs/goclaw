@@ -49,6 +49,7 @@ type ExecTool struct {
 	pathDenyPatterns []*regexp.Regexp // always-on path-based denials (DenyPaths)
 	pathDenyRoots    []string         // raw deny roots for nested workspace exemptions
 	denyExemptions   []string         // substrings that exempt a command from deny
+	skillsDataDir    string           // data dir whose tenants/<tenant>/skills-store/ the calling tenant may read
 	restrict         bool
 	sandboxMgr       sandbox.Manager      // nil = no sandbox, execute on host
 	approvalMgr      *ExecApprovalManager // nil = no approval needed
@@ -139,6 +140,9 @@ func (t *ExecTool) DenyPaths(paths ...string) {
 		t.pathDenyRoots = append(t.pathDenyRoots, p)
 	}
 }
+
+// SetSkillsDataDir lets exec read the calling tenant's own skills-store under dataDir/tenants/<tenant>/, and nothing else there.
+func (t *ExecTool) SetSkillsDataDir(dataDir string) { t.skillsDataDir = dataDir }
 
 // AllowPathExemptions adds path prefixes that exempt a command from deny pattern matches.
 // Each shell argument is checked individually — commands like "cat .goclaw/skills-store/tool.py"
@@ -265,7 +269,7 @@ func (t *ExecTool) Execute(ctx context.Context, args map[string]any) *Result {
 					continue // field doesn't trigger this deny pattern
 				}
 				matchingFields++
-				if matchesAnyPathExemption(clean, exemptions, pathBaseDir) {
+				if fieldPathsExempt(clean, pattern, exemptions, pathBaseDir) {
 					exemptFields++
 				}
 			}

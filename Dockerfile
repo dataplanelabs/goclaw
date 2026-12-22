@@ -111,7 +111,7 @@ RUN set -eux; \
         /root/.cargo/bin/rustup self uninstall -y; \
         apt-get purge -y --auto-remove build-essential cmake pkg-config; \
         npm install -g --cache /tmp/npm-cache docx@^9.6.1 pptxgenjs@^4.0.1; \
-        python3 -c "import boto3, docx, jinja2, kaleido, openpyxl, pandas, plotly, pptx, pyzipper, pypdf, pdfplumber, pdf2image, markitdown, PIL"; \
+        python3 -c "import boto3, docx, jinja2, kaleido, openpyxl, pandas, plotly, pptx, pyzipper, pypdf, pdfplumber, pdf2image, markitdown, PIL, reportlab"; \
         NODE_PATH="$(npm root -g)" node -e "require.resolve('docx'); require.resolve('pptxgenjs')"; \
         command -v soffice >/dev/null; \
         command -v pandoc >/dev/null; \
@@ -143,6 +143,7 @@ COPY --from=builder /out/pkg-helper /app/pkg-helper
 COPY --from=builder /src/migrations/ /app/migrations/
 COPY --from=builder /src/skills/ /app/bundled-skills/
 COPY docker-entrypoint.sh /app/docker-entrypoint.sh
+COPY docker/pip-abi-guard.sh /app/pip-abi-guard.sh
 
 COPY internal/audio/vieneu-sidecar/ /app/vieneu-sidecar/
 RUN set -eux; \
@@ -171,7 +172,7 @@ RUN set -eux; \
 #    or skips symlinks entirely. Skills like docx/pptx/xlsx need _shared/office
 #    module in their scripts/ dir (originally symlinked as scripts/office -> ../../_shared/office).
 RUN set -eux; \
-    sed -i 's/\r$//' /app/docker-entrypoint.sh; \
+    sed -i 's/\r$//' /app/docker-entrypoint.sh /app/pip-abi-guard.sh; \
     cd /app/bundled-skills; \
     for skill in docx pptx xlsx; do \
         if [ -d "${skill}/scripts" ] && [ ! -d "${skill}/scripts/office" ]; then \
@@ -180,7 +181,7 @@ RUN set -eux; \
         fi; \
     done
 
-RUN chmod +x /app/docker-entrypoint.sh && \
+RUN chmod +x /app/docker-entrypoint.sh /app/pip-abi-guard.sh && \
     chmod 755 /app/pkg-helper && chown root:root /app/pkg-helper
 
 # Create data directories.

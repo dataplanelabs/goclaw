@@ -4,10 +4,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
 	shellwords "github.com/mattn/go-shellwords"
+
+	"github.com/nextlevelbuilder/goclaw/internal/store"
 )
 
 // dynamicPathExemptions builds runtime exemptions for the active user's workspace
@@ -28,6 +31,10 @@ func (t *ExecTool) dynamicPathExemptions(ctx context.Context) []string {
 		dirs = append(dirs, filepath.Join(workspace, "uploads"))
 	}
 
+	if dir := t.tenantSkillsStoreDir(ctx, workspace); dir != "" {
+		dirs = append(dirs, dir)
+	}
+
 	for _, dir := range dirs {
 		if dir == "" || strings.Contains(dir, "..") {
 			continue
@@ -46,6 +53,25 @@ func (t *ExecTool) dynamicPathExemptions(ctx context.Context) []string {
 		}
 	}
 	return exemptions
+}
+
+// tenantSkillsStoreDir is the calling tenant's skills-store, named by the tenant slug in ctx or,
+// when a channel run carries only the tenant id, by the tenants/<segment> of its workspace.
+func (t *ExecTool) tenantSkillsStoreDir(ctx context.Context, workspace string) string {
+	if t.skillsDataDir == "" {
+		return ""
+	}
+	segment := store.TenantSlugFromContext(ctx)
+	if segment == "" {
+		prefix := filepath.Join(t.workspace, "tenants") + string(filepath.Separator)
+		if rest, ok := strings.CutPrefix(filepath.Clean(workspace)+string(filepath.Separator), prefix); ok {
+			segment, _, _ = strings.Cut(rest, string(filepath.Separator))
+		}
+	}
+	if segment == "" || segment == "." || strings.ContainsAny(segment, `/\`) || strings.Contains(segment, "..") {
+		return ""
+	}
+	return filepath.Join(t.skillsDataDir, "tenants", segment, "skills-store")
 }
 
 // pathAliasVariants returns the path plus any known runtime alias mappings.
@@ -299,6 +325,28 @@ func canonicalizeExecPath(path, baseDir string) (string, error) {
 		return real, nil
 	}
 	return resolveThroughExistingAncestors(absPath)
+}
+
+var embeddedAbsPath = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.~/-])(/[A-Za-z0-9_.@%+~/-]+)`)
+
+// fieldPathsExempt reports whether a word that triggered deny pattern is covered by exemptions.
+// Absolute paths inside the word ("open('/x')", "f(\"/x\")") count too, and every one that
+// triggers the pattern must be exempt, so the verdict does not depend on how the path is spelled.
+func fieldPathsExempt(word string, pattern *regexp.Regexp, exemptions []string, baseDir string) bool {
+	hits := 0
+	for _, m := range embeddedAbsPath.FindAllStringSubmatch(word, -1) {
+		if !pattern.MatchString(m[1]) {
+			continue
+		}
+		hits++
+		if !matchesAnyPathExemption(m[1], exemptions, baseDir) {
+			return false
+		}
+	}
+	if hits > 0 {
+		return true
+	}
+	return matchesAnyPathExemption(word, exemptions, baseDir)
 }
 
 // matchesAnyPathExemption checks if any path candidate extracted from a shell
