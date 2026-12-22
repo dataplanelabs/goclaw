@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	shellwords "github.com/mattn/go-shellwords"
@@ -54,6 +55,32 @@ func (t *ExecTool) dynamicPathExemptions(ctx context.Context) []string {
 	return exemptions
 }
 
+type cachedSlug struct {
+	slug    string
+	expires time.Time
+}
+
+const tenantSlugTTL = 10 * time.Minute
+
+// tenantSlug resolves a tenant's slug through slugLookup, caching hits because every exec call asks.
+func (t *ExecTool) tenantSlug(ctx context.Context, id uuid.UUID) string {
+	if t.slugLookup == nil {
+		return ""
+	}
+	if v, ok := t.slugCache.Load(id); ok {
+		if c := v.(cachedSlug); time.Now().Before(c.expires) {
+			return c.slug
+		}
+	}
+	lookupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	slug := t.slugLookup(lookupCtx, id)
+	if slug != "" {
+		t.slugCache.Store(id, cachedSlug{slug: slug, expires: time.Now().Add(tenantSlugTTL)})
+	}
+	return slug
+}
+
 // tenantSkillsStoreDirs lists the calling tenant's skills-store folders: by ctx slug, ctx id, or the tenants/<segment> of a workspace under the workspace root or the data dir.
 func (t *ExecTool) tenantSkillsStoreDirs(ctx context.Context, workspace string) []string {
 	if t.skillsDataDir == "" {
@@ -62,7 +89,7 @@ func (t *ExecTool) tenantSkillsStoreDirs(ctx context.Context, workspace string) 
 	var segments []string
 	segments = append(segments, store.TenantSlugFromContext(ctx))
 	if tid := store.TenantIDFromContext(ctx); tid != uuid.Nil {
-		segments = append(segments, tid.String())
+		segments = append(segments, tid.String(), t.tenantSlug(ctx, tid))
 	}
 	for _, root := range []string{t.workspace, t.skillsDataDir} {
 		prefix := filepath.Join(root, "tenants") + string(filepath.Separator)
@@ -336,7 +363,7 @@ func canonicalizeExecPath(path, baseDir string) (string, error) {
 
 var embeddedAbsPath = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.~/-])(/[A-Za-z0-9_.@%+~/-]+)`)
 
-var pathTraversal = regexp.MustCompile(`\.\.[/\\]|[/\\]\.\.`)
+var pathTraversal = regexp.MustCompile(`\.\.[/\\]|[/\\]\.\.|['"]\.\.['"]`)
 
 // fieldPathsExempt reports whether a matching word is exempt: every absolute path in it that matches must be, and a word that builds a path ("..", "$", backtick) never is.
 func fieldPathsExempt(word string, pattern *regexp.Regexp, exemptions []string, baseDir string) bool {

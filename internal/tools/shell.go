@@ -15,8 +15,10 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/nextlevelbuilder/goclaw/internal/sandbox"
 	"github.com/nextlevelbuilder/goclaw/internal/store"
 	"golang.org/x/text/unicode/norm"
@@ -49,7 +51,6 @@ type ExecTool struct {
 	pathDenyPatterns []*regexp.Regexp // always-on path-based denials (DenyPaths)
 	pathDenyRoots    []string         // raw deny roots for nested workspace exemptions
 	denyExemptions   []string         // substrings that exempt a command from deny
-	skillsDataDir    string           // data dir whose tenants/<tenant>/skills-store/ the calling tenant may read
 	restrict         bool
 	sandboxMgr       sandbox.Manager      // nil = no sandbox, execute on host
 	approvalMgr      *ExecApprovalManager // nil = no approval needed
@@ -59,6 +60,10 @@ type ExecTool struct {
 	// Per-agent overrides from context (store.WithShellDenyGroups) win per-key.
 	// Updated at startup and via TopicConfigChanged pub/sub for runtime reload.
 	globalDenyGroups map[string]bool
+
+	skillsDataDir string                                  // data dir whose tenants/<tenant>/skills-store/ the calling tenant may read
+	slugLookup    func(context.Context, uuid.UUID) string // tenant id -> slug, for runs that carry only the id
+	slugCache     sync.Map                                // uuid.UUID -> cachedSlug
 }
 
 // SetGlobalShellDenyGroups replaces the global shell deny-group toggles. The
@@ -143,6 +148,9 @@ func (t *ExecTool) DenyPaths(paths ...string) {
 
 // SetSkillsDataDir lets exec read the calling tenant's own dataDir/tenants/<tenant>/skills-store, nothing else there.
 func (t *ExecTool) SetSkillsDataDir(dataDir string) { t.skillsDataDir = dataDir }
+
+// SetTenantSlugLookup resolves a tenant slug from its id, since channel, cron and team runs carry no slug in ctx.
+func (t *ExecTool) SetTenantSlugLookup(fn func(context.Context, uuid.UUID) string) { t.slugLookup = fn }
 
 // AllowPathExemptions adds path prefixes that exempt a command from deny pattern matches.
 // Each shell argument is checked individually — commands like "cat .goclaw/skills-store/tool.py"

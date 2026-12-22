@@ -154,7 +154,6 @@ func TestExecDataDir_TraversalAfterAnAllowedPrefixIsDenied(t *testing.T) {
 func TestExecDataDir_EveryRunKindKeepsItsOwnSkillsStore(t *testing.T) {
 	tool, dataDir, _ := gatewayExecTool(t)
 	root := filepath.Dir(dataDir)
-	tid := uuid.MustParse("019d542d-5c1f-74e9-9e67-f65044b7445c")
 	skill := func(tenant string) string {
 		return filepath.Join(dataDir, "tenants", tenant, "skills-store", "sales-of-day", "7", "scripts", "format_report.py")
 	}
@@ -167,10 +166,6 @@ func TestExecDataDir_EveryRunKindKeepsItsOwnSkillsStore(t *testing.T) {
 			ctx: WithToolWorkspace(context.Background(), filepath.Join(dataDir, "tenants", "tenant-a", "teams", "team-1", "task-1")),
 			own: skill("tenant-a"), others: skill("tenant-b"),
 		},
-		"team run under the data dir, uuid folder": {
-			ctx: WithToolWorkspace(context.Background(), filepath.Join(dataDir, "tenants", tid.String(), "teams", "team-1")),
-			own: skill(tid.String()), others: skill("tenant-b"),
-		},
 		"cron run": {
 			ctx: WithToolWorkspace(context.Background(), filepath.Join(root, "workspace", "tenants", "tenant-a", "cron-1")),
 			own: skill("tenant-a"), others: skill("tenant-b"),
@@ -178,10 +173,6 @@ func TestExecDataDir_EveryRunKindKeepsItsOwnSkillsStore(t *testing.T) {
 		"zalo dm run": {
 			ctx: WithToolWorkspace(context.Background(), filepath.Join(root, "workspace", "tenants", "tenant-a", "zalo-x", "dm_1")),
 			own: skill("tenant-a"), others: skill("tenant-b"),
-		},
-		"tenant id only, uuid folder": {
-			ctx: store.WithTenantID(WithToolWorkspace(context.Background(), filepath.Join(root, "elsewhere")), tid),
-			own: skill(tid.String()), others: skill("tenant-a"),
 		},
 	}
 	for name, c := range cases {
@@ -197,5 +188,73 @@ func TestExecDataDir_EveryRunKindKeepsItsOwnSkillsStore(t *testing.T) {
 				t.Errorf("another tenant's skills-store must be denied: %s", c.others)
 			}
 		})
+	}
+}
+
+// Zalo and cron runs carry only the tenant id, so team_tasks puts the team workspace under
+// <dataDir>/tenants/<uuid>/teams while the skills live under tenants/<slug>/skills-store.
+func TestExecDataDir_SlugResolvedFromTheTenantIDForTeamWorkspaces(t *testing.T) {
+	tool, dataDir, _ := gatewayExecTool(t)
+	tid := uuid.MustParse("019d542d-5c1f-74e9-9e67-f65044b7445c")
+	calls := 0
+	tool.SetTenantSlugLookup(func(ctx context.Context, id uuid.UUID) string {
+		calls++
+		if id == tid {
+			return "tenant-a"
+		}
+		return ""
+	})
+	skill := func(tenant string) string {
+		return filepath.Join(dataDir, "tenants", tenant, "skills-store", "sales-of-day", "7", "scripts", "format_report.py")
+	}
+	teamWS := filepath.Join(dataDir, "tenants", tid.String(), "teams", "team-1", "task-1")
+	cronWS := filepath.Join(filepath.Dir(dataDir), "workspace", "tenants", "tenant-a", "cron-1")
+	for name, workspace := range map[string]string{"team workspace under the uuid folder": teamWS, "cron workspace": cronWS} {
+		ctx := store.WithTenantID(WithToolWorkspace(context.Background(), workspace), tid)
+		denied := func(p string) bool {
+			return strings.Contains(tool.Execute(ctx, map[string]any{"command": "python3 " + p}).ForLLM, "command denied by safety policy")
+		}
+		if denied(skill("tenant-a")) {
+			t.Errorf("%s: own skills-store (slug folder) must be readable", name)
+		}
+		if !denied(skill("tenant-b")) {
+			t.Errorf("%s: another tenant's skills-store must be denied", name)
+		}
+		if !denied(filepath.Join(dataDir, "tenants", "tenant-a", "teams", "team-1", "notes.txt")) {
+			t.Errorf("%s: the tenant's non-skill data must stay denied", name)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("slug lookup must be cached per tenant, got %d calls", calls)
+	}
+}
+
+func TestExecDataDir_FailedSlugLookupFallsBackToTheUUIDFolder(t *testing.T) {
+	tool, dataDir, _ := gatewayExecTool(t)
+	tid := uuid.MustParse("019d542d-5c1f-74e9-9e67-f65044b7445c")
+	tool.SetTenantSlugLookup(func(context.Context, uuid.UUID) string { return "" })
+	ctx := store.WithTenantID(WithToolWorkspace(context.Background(), filepath.Join(dataDir, "elsewhere")), tid)
+	run := func(tenant string) bool {
+		p := filepath.Join(dataDir, "tenants", tenant, "skills-store", "s", "1", "a.py")
+		return strings.Contains(tool.Execute(ctx, map[string]any{"command": "python3 " + p}).ForLLM, "command denied by safety policy")
+	}
+	if run(tid.String()) {
+		t.Errorf("uuid-named skills-store of the calling tenant must be readable")
+	}
+	if !run("tenant-b") {
+		t.Errorf("another tenant must stay denied")
+	}
+}
+
+func TestExecDataDir_QuotedDotDotTokenIsDenied(t *testing.T) {
+	tool, dataDir, workspace := gatewayExecTool(t)
+	own := filepath.Join(dataDir, "tenants", "tenant-a", "skills-store", "report-demo")
+	for name, cmd := range map[string]string{
+		"single quotes": "python3 - <<'PY'\nimport os\nprint(open(os.path.join('" + own + "', '..', '..', '..', 'config.json')).read())\nPY",
+		"double quotes": "python3 - <<'PY'\nimport os\nprint(open(os.path.join(\"" + own + "\", \"..\", \"config.json\")).read())\nPY",
+	} {
+		if !execDenied(t, tool, workspace, cmd) {
+			t.Errorf("%s: a quoted '..' token must be denied", name)
+		}
 	}
 }
