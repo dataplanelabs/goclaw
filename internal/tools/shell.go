@@ -141,7 +141,7 @@ func (t *ExecTool) DenyPaths(paths ...string) {
 	}
 }
 
-// SetSkillsDataDir lets exec read the calling tenant's own skills-store under dataDir/tenants/<tenant>/, and nothing else there.
+// SetSkillsDataDir lets exec read the calling tenant's own dataDir/tenants/<tenant>/skills-store, nothing else there.
 func (t *ExecTool) SetSkillsDataDir(dataDir string) { t.skillsDataDir = dataDir }
 
 // AllowPathExemptions adds path prefixes that exempt a command from deny pattern matches.
@@ -276,6 +276,10 @@ func (t *ExecTool) Execute(ctx context.Context, args map[string]any) *Result {
 			// Exempt only if at least one field matched AND all matched fields are exempt.
 			if matchingFields > 0 && exemptFields == matchingFields {
 				exempt = true
+			}
+			// A command that climbs out of an allowed prefix can be split across words ('<dir>' + '/../x').
+			if exempt && pathTraversal.MatchString(normalizedCommand) {
+				exempt = false
 			}
 			if exempt {
 				continue

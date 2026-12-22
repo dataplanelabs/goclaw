@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/google/uuid"
 	shellwords "github.com/mattn/go-shellwords"
 
 	"github.com/nextlevelbuilder/goclaw/internal/store"
@@ -31,9 +32,7 @@ func (t *ExecTool) dynamicPathExemptions(ctx context.Context) []string {
 		dirs = append(dirs, filepath.Join(workspace, "uploads"))
 	}
 
-	if dir := t.tenantSkillsStoreDir(ctx, workspace); dir != "" {
-		dirs = append(dirs, dir)
-	}
+	dirs = append(dirs, t.tenantSkillsStoreDirs(ctx, workspace)...)
 
 	for _, dir := range dirs {
 		if dir == "" || strings.Contains(dir, "..") {
@@ -55,23 +54,31 @@ func (t *ExecTool) dynamicPathExemptions(ctx context.Context) []string {
 	return exemptions
 }
 
-// tenantSkillsStoreDir is the calling tenant's skills-store, named by the tenant slug in ctx or,
-// when a channel run carries only the tenant id, by the tenants/<segment> of its workspace.
-func (t *ExecTool) tenantSkillsStoreDir(ctx context.Context, workspace string) string {
+// tenantSkillsStoreDirs lists the calling tenant's skills-store folders: by ctx slug, ctx id, or the tenants/<segment> of a workspace under the workspace root or the data dir.
+func (t *ExecTool) tenantSkillsStoreDirs(ctx context.Context, workspace string) []string {
 	if t.skillsDataDir == "" {
-		return ""
+		return nil
 	}
-	segment := store.TenantSlugFromContext(ctx)
-	if segment == "" {
-		prefix := filepath.Join(t.workspace, "tenants") + string(filepath.Separator)
+	var segments []string
+	segments = append(segments, store.TenantSlugFromContext(ctx))
+	if tid := store.TenantIDFromContext(ctx); tid != uuid.Nil {
+		segments = append(segments, tid.String())
+	}
+	for _, root := range []string{t.workspace, t.skillsDataDir} {
+		prefix := filepath.Join(root, "tenants") + string(filepath.Separator)
 		if rest, ok := strings.CutPrefix(filepath.Clean(workspace)+string(filepath.Separator), prefix); ok {
-			segment, _, _ = strings.Cut(rest, string(filepath.Separator))
+			segment, _, _ := strings.Cut(rest, string(filepath.Separator))
+			segments = append(segments, segment)
 		}
 	}
-	if segment == "" || segment == "." || strings.ContainsAny(segment, `/\`) || strings.Contains(segment, "..") {
-		return ""
+	var dirs []string
+	for _, segment := range segments {
+		if segment == "" || segment == "." || strings.ContainsAny(segment, `/\`) || strings.Contains(segment, "..") {
+			continue
+		}
+		dirs = append(dirs, filepath.Join(t.skillsDataDir, "tenants", segment, "skills-store"))
 	}
-	return filepath.Join(t.skillsDataDir, "tenants", segment, "skills-store")
+	return dirs
 }
 
 // pathAliasVariants returns the path plus any known runtime alias mappings.
@@ -329,10 +336,13 @@ func canonicalizeExecPath(path, baseDir string) (string, error) {
 
 var embeddedAbsPath = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.~/-])(/[A-Za-z0-9_.@%+~/-]+)`)
 
-// fieldPathsExempt reports whether a word that triggered deny pattern is covered by exemptions.
-// Absolute paths inside the word ("open('/x')", "f(\"/x\")") count too, and every one that
-// triggers the pattern must be exempt, so the verdict does not depend on how the path is spelled.
+var pathTraversal = regexp.MustCompile(`\.\.[/\\]|[/\\]\.\.`)
+
+// fieldPathsExempt reports whether a matching word is exempt: every absolute path in it that matches must be, and a word that builds a path ("..", "$", backtick) never is.
 func fieldPathsExempt(word string, pattern *regexp.Regexp, exemptions []string, baseDir string) bool {
+	if strings.Contains(word, "..") || strings.ContainsAny(word, "$`") {
+		return false
+	}
 	hits := 0
 	for _, m := range embeddedAbsPath.FindAllStringSubmatch(word, -1) {
 		if !pattern.MatchString(m[1]) {
