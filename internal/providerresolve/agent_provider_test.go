@@ -3,6 +3,7 @@ package providerresolve
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -347,5 +348,48 @@ func TestResolveAgentProviderFallbackMovesPastABlockedPool(t *testing.T) {
 	}
 	if lastHits.Load() != 1 {
 		t.Fatalf("last candidate hits = %d, want 1", lastHits.Load())
+	}
+}
+
+type brokenTokenSource struct{}
+
+func (brokenTokenSource) Token() (string, error) { return "", errors.New("invalid_grant") }
+
+func TestResolveAgentProviderFallbackMovesPastABrokenPoolMember(t *testing.T) {
+	unsupported := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		io.WriteString(w, `{"error":{"message":"model is not supported"}}`)
+	}))
+	t.Cleanup(unsupported.Close)
+
+	for name, member := range map[string]*providers.CodexProvider{
+		"model not supported": providers.NewCodexProvider("pool-member", &testTokenSource{token: "t"}, unsupported.URL, ""),
+		"token refresh error": providers.NewCodexProvider("pool-member", brokenTokenSource{}, unsupported.URL, ""),
+	} {
+		t.Run(name, func(t *testing.T) {
+			tenantID := uuid.New()
+			registry := providers.NewRegistry(nil)
+			var ownerHits, lastHits atomic.Int32
+			registry.RegisterForTenant(tenantID, &limitedProvider{stubProvider{name: "primary", model: "primary-model"}})
+			registry.RegisterForTenant(tenantID, providers.NewCodexProvider(
+				"pool-owner", &testTokenSource{token: "t"}, codexServer(t, &ownerHits, true), "",
+			).WithRoutingDefaults(store.ChatGPTOAuthStrategyPriority, []string{"pool-member"}))
+			registry.RegisterForTenant(tenantID, member)
+			registry.RegisterForTenant(tenantID, providers.NewCodexProvider(
+				"last", &testTokenSource{token: "t"}, codexServer(t, &lastHits, false), "",
+			))
+
+			resolved, err := ResolveAgentProvider(registry, fallbackAgent(tenantID,
+				`{"provider":"pool-owner","model":"gpt-5.4"},{"provider":"last","model":"gpt-5.4"}`))
+			if err != nil {
+				t.Fatalf("ResolveAgentProvider() error = %v", err)
+			}
+			if _, err := resolved.Chat(context.Background(), providers.ChatRequest{}); err != nil {
+				t.Fatalf("Chat() error = %v", err)
+			}
+			if lastHits.Load() != 1 {
+				t.Fatalf("last candidate hits = %d, want 1", lastHits.Load())
+			}
+		})
 	}
 }
