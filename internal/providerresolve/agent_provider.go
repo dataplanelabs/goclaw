@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/nextlevelbuilder/goclaw/internal/providers"
 	"github.com/nextlevelbuilder/goclaw/internal/store"
 )
@@ -22,7 +24,23 @@ func ResolveConfiguredProvider(registry *providers.Registry, agent *store.AgentD
 			return baseProvider, nil
 		}
 	}
+	if router := codexPoolRouter(registry, agent.TenantID, agent.Provider, baseProvider, agent.ParseChatGPTOAuthRouting()); router != nil {
+		return router, nil
+	}
 
+	if baseErr == nil {
+		return baseProvider, nil
+	}
+	return nil, baseErr
+}
+
+func codexPoolRouter(
+	registry *providers.Registry,
+	tenantID uuid.UUID,
+	name string,
+	baseProvider providers.Provider,
+	agentRouting *store.ChatGPTOAuthRoutingConfig,
+) providers.Provider {
 	var providerDefaults *store.ChatGPTOAuthRoutingConfig
 	if codex, ok := baseProvider.(*providers.CodexProvider); ok {
 		if defaults := codex.RoutingDefaults(); defaults != nil {
@@ -32,23 +50,15 @@ func ResolveConfiguredProvider(registry *providers.Registry, agent *store.AgentD
 			}
 		}
 	}
-	if routing := store.ResolveEffectiveChatGPTOAuthRouting(providerDefaults, agent.ParseChatGPTOAuthRouting()); routing != nil {
-		router := providers.NewChatGPTOAuthRouter(
-			agent.TenantID,
-			registry,
-			agent.Provider,
-			routing.Strategy,
-			routing.ExtraProviderNames,
-		)
-		if router != nil && router.HasRegisteredProviders() {
-			return router, nil
-		}
+	routing := store.ResolveEffectiveChatGPTOAuthRouting(providerDefaults, agentRouting)
+	if routing == nil {
+		return nil
 	}
-
-	if baseErr == nil {
-		return baseProvider, nil
+	router := providers.NewChatGPTOAuthRouter(tenantID, registry, name, routing.Strategy, routing.ExtraProviderNames)
+	if !router.HasRegisteredProviders() {
+		return nil
 	}
-	return nil, baseErr
+	return router
 }
 
 // ResolveAgentProvider resolves the agent runtime provider, including generic
@@ -70,6 +80,10 @@ func ResolveAgentProvider(registry *providers.Registry, agent *store.AgentData) 
 		provider, err := registry.GetForTenant(agent.TenantID, candidate.Provider)
 		if err != nil || provider == nil {
 			continue
+		}
+		// The agent's own routing override belongs to its primary; a candidate gets its provider's defaults.
+		if router := codexPoolRouter(registry, agent.TenantID, candidate.Provider, provider, nil); router != nil {
+			provider = router
 		}
 		candidates = append(candidates, providers.FallbackCandidate{
 			ProviderName: candidate.Provider,

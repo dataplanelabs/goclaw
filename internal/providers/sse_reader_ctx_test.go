@@ -167,3 +167,48 @@ func TestCtxBody_ConcurrentCloseAndCancel(t *testing.T) {
 type nopReader struct{}
 
 func (nopReader) Read([]byte) (int, error) { return 0, io.EOF }
+
+type failingBody struct {
+	closed chan struct{}
+	err    error
+}
+
+func (b failingBody) Read([]byte) (int, error) {
+	<-b.closed
+	return 0, b.err
+}
+
+func (b failingBody) Close() error {
+	close(b.closed)
+	return nil
+}
+
+func TestCtxBody_ReadAfterTheContextEnds(t *testing.T) {
+	closedBody := errors.New("http: read on closed response body")
+	for _, tc := range []struct {
+		name     string
+		deadline bool
+		bodyErr  error
+		want     error
+	}{
+		{name: "cancelled", bodyErr: closedBody, want: context.Canceled},
+		{name: "cancelled at a normal EOF", bodyErr: io.EOF, want: io.EOF},
+		{name: "deadline passed", deadline: true, bodyErr: closedBody, want: closedBody},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			if tc.deadline {
+				ctx, cancel = context.WithTimeout(context.Background(), 10*time.Millisecond)
+			}
+			defer cancel()
+			cb := NewCtxBody(ctx, failingBody{closed: make(chan struct{}), err: tc.bodyErr})
+			defer cb.Close()
+			if !tc.deadline {
+				cancel()
+			}
+			if _, err := cb.Read(make([]byte, 8)); err != tc.want {
+				t.Fatalf("Read() error = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}

@@ -3,6 +3,7 @@ package providers
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"sync"
@@ -82,6 +83,7 @@ func (s *SSEScanner) Err() error {
 // Safe for concurrent Close (sync.Once). Caller MUST defer Close() to release
 // the watchdog goroutine even on success.
 type CtxBody struct {
+	ctx  context.Context
 	body io.ReadCloser
 	done chan struct{}
 	once sync.Once
@@ -89,7 +91,7 @@ type CtxBody struct {
 
 // NewCtxBody returns a ReadCloser that closes body when ctx is cancelled.
 func NewCtxBody(ctx context.Context, body io.ReadCloser) *CtxBody {
-	cb := &CtxBody{body: body, done: make(chan struct{})}
+	cb := &CtxBody{ctx: ctx, body: body, done: make(chan struct{})}
 	go func() {
 		select {
 		case <-ctx.Done():
@@ -101,7 +103,14 @@ func NewCtxBody(ctx context.Context, body io.ReadCloser) *CtxBody {
 	return cb
 }
 
-func (cb *CtxBody) Read(p []byte) (int, error) { return cb.body.Read(p) }
+// Read reports a cancel as context.Canceled: the closed body fails with whichever error wins the race.
+func (cb *CtxBody) Read(p []byte) (int, error) {
+	n, err := cb.body.Read(p)
+	if err != nil && err != io.EOF && errors.Is(cb.ctx.Err(), context.Canceled) {
+		err = context.Canceled
+	}
+	return n, err
+}
 
 // Close closes the underlying body exactly once (safe for concurrent calls).
 func (cb *CtxBody) Close() error {

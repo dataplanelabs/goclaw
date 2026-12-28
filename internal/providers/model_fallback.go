@@ -82,7 +82,7 @@ func (p *ModelFallbackProvider) ChatStream(ctx context.Context, req ChatRequest,
 		nextReq.Model = entry.Model
 		streamed := false
 		resp, err := entry.Provider.ChatStream(ctx, nextReq, func(chunk StreamChunk) {
-			if chunk.Content != "" || chunk.Thinking != "" || len(chunk.Images) > 0 {
+			if chunk.HasOutput() {
 				streamed = true
 			}
 			onChunk(chunk)

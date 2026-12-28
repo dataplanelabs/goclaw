@@ -50,6 +50,8 @@ Agents can define `model_fallback` as an ordered list of backup provider/model p
 
 A provider 5xx (500/502/503/504, including an HTML gateway page) is classified `server_error`. The provider client already retries it 3 times (0.3 s, 0.6 s). The fallback wrapper then waits and retries the same candidate again before moving to the next one: by default once, after 10 s; `server_error_retries` (0-5) and `server_error_backoff` (first wait, doubling, each wait capped at 30 s) in `model_fallback` change that. The longest total wait per candidate is 5 x 30 s = 150 s. A candidate that has produced streamed output is never retried. `overloaded` (529, or a 5xx body that says overloaded) keeps today's behaviour: no extra wait, next candidate.
 
+A `chatgpt_oauth` candidate uses its provider's `settings.codex_pool`, as a primary does, so the pool's accounts are tried before the next candidate. The agent's own `chatgpt_oauth_routing` applies to the primary only.
+
 Fallback is runtime-only and per agent. Explicit `ProviderOverride` or `ModelOverride` requests bypass the fallback wrapper so manual runs, heartbeats, or call sites that intentionally choose a model keep exact override behavior.
 
 Streaming fallback is conservative: backup models are tried only if the stream fails before any content, thinking, or image chunk is emitted.
@@ -700,7 +702,7 @@ Routing behavior:
 - `round_robin` rotates requests across the preferred account plus the provider-owned extra authenticated OpenAI Codex OAuth accounts.
 - `priority_order` tries the preferred account first, then drains the provider-owned extra accounts in order.
 - Legacy `primary_first` configs are read back as `priority_order`. Existing agent overrides that explicitly saved an empty `extra_provider_names` list still remain single-account-only after migration.
-- Retryable upstream failures can fall through to the next eligible OpenAI Codex OAuth account in the same request.
+- Retryable upstream failures can fall through to the next eligible OpenAI Codex OAuth account in the same request, but not once part of the reply has been streamed. If a later account then fails for a reason the gateway cannot classify, the earlier failure is returned, so the model fallback can continue.
 - Explicit provider names remain explicit. OAuth auth/logout is still provider-scoped.
 - Runtime observability for one agent is available at `GET /v1/agents/{id}/codex-pool-activity`, which exposes recent routed traces plus per-alias health derived from those traces.
 
