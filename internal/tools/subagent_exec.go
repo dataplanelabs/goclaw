@@ -262,7 +262,7 @@ func (sm *SubagentManager) executeTask(ctx context.Context, task *SubagentTask) 
 			}
 		}
 
-		sm.emitLLMSpanEnd(subTraceCtx, llmSpanID, llmStart, resp, err)
+		sm.emitLLMSpanEnd(subTraceCtx, llmSpanID, llmStart, iteration, model, activeProvider.Name(), resp, err)
 
 		// Accumulate token usage for cost tracking.
 		if resp != nil && resp.Usage != nil {

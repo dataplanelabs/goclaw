@@ -57,7 +57,7 @@ func (sm *SubagentManager) emitLLMSpanStart(ctx context.Context, start time.Time
 }
 
 // emitLLMSpanEnd finalizes a running subagent LLM span.
-func (sm *SubagentManager) emitLLMSpanEnd(ctx context.Context, spanID uuid.UUID, start time.Time, resp *providers.ChatResponse, callErr error) {
+func (sm *SubagentManager) emitLLMSpanEnd(ctx context.Context, spanID uuid.UUID, start time.Time, iteration int, model, providerName string, resp *providers.ChatResponse, callErr error) {
 	if spanID == uuid.Nil {
 		return
 	}
@@ -77,6 +77,10 @@ func (sm *SubagentManager) emitLLMSpanEnd(ctx context.Context, spanID uuid.UUID,
 		updates["status"] = store.SpanStatusError
 		updates["error"] = callErr.Error()
 	} else if resp != nil {
+		if served, servedModel := resp.Served(providerName, model); served != providerName || servedModel != model {
+			updates["provider"], updates["model"] = served, servedModel
+			updates["name"] = fmt.Sprintf("%s/%s #%d", served, servedModel, iteration)
+		}
 		if resp.Usage != nil {
 			updates["input_tokens"] = resp.Usage.PromptTokens
 			updates["output_tokens"] = resp.Usage.CompletionTokens

@@ -123,6 +123,12 @@ func (p *ModelFallbackProvider) runOrdered(
 			resp, err = call(ctx, entry, req)
 		}
 		if err == nil {
+			if resp != nil {
+				if resp.ServingProvider == "" {
+					resp.ServingProvider = entry.ProviderName
+				}
+				resp.ServingModel = entry.Model
+			}
 			if p.tracker != nil {
 				p.tracker.RecordSuccess(key)
 			}
