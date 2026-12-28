@@ -40,6 +40,7 @@ func (l *Loop) pipelineCallbacks(req *RunRequest, bridgeRS *runState) pipelineCa
 	// message so flushMessages can persist it with media refs + enriched <media:*>
 	// tags instead of reconstructing from raw req.Message.
 	userMsgSnap := &enrichedUserMsgSnapshot{}
+	lastResponse := &providers.ChatResponse{}
 	return pipelineCallbackSet{
 		emitRun:            emitRun,
 		injectContext:      l.makeInjectContext(req),
@@ -50,7 +51,7 @@ func (l *Loop) pipelineCallbacks(req *RunRequest, bridgeRS *runState) pipelineCa
 		enrichMedia:        l.makeEnrichMedia(req, userMsgSnap),
 		injectReminders:    l.makeInjectReminders(req),
 		buildFilteredTools: l.makeBuildFilteredTools(req),
-		callLLM:            l.makeCallLLM(req, emitRun),
+		callLLM:            l.makeCallLLM(req, emitRun, lastResponse),
 		pruneMessages:      l.makePruneMessages(),
 		sanitizeHistory:    sanitizeHistory,
 		compactMessages:    l.makeCompactMessages(req),
@@ -61,7 +62,7 @@ func (l *Loop) pipelineCallbacks(req *RunRequest, bridgeRS *runState) pipelineCa
 		checkReadOnly:      l.makeCheckReadOnly(req, bridgeRS),
 		sanitizeContent:    SanitizeAssistantContent,
 		flushMessages:      l.makeFlushMessages(req, userMsgSnap),
-		updateMetadata:     l.makeUpdateMetadata(req),
+		updateMetadata:     l.makeUpdateMetadata(req, lastResponse),
 		bootstrapCleanup:   l.makeBootstrapCleanup(),
 		maybeSummarize:     l.maybeSummarize,
 	}
@@ -240,7 +241,7 @@ func (l *Loop) makeBuildFilteredTools(req *RunRequest) func(state *pipeline.RunS
 	}
 }
 
-func (l *Loop) makeCallLLM(req *RunRequest, emitRun func(AgentEvent)) func(ctx context.Context, state *pipeline.RunState, chatReq providers.ChatRequest) (*providers.ChatResponse, error) {
+func (l *Loop) makeCallLLM(req *RunRequest, emitRun func(AgentEvent), lastResponse *providers.ChatResponse) func(ctx context.Context, state *pipeline.RunState, chatReq providers.ChatRequest) (*providers.ChatResponse, error) {
 	return func(ctx context.Context, state *pipeline.RunState, chatReq providers.ChatRequest) (*providers.ChatResponse, error) {
 		provider := state.Provider
 		model := state.Model
@@ -285,6 +286,7 @@ func (l *Loop) makeCallLLM(req *RunRequest, emitRun func(AgentEvent)) func(ctx c
 		if provider != nil {
 			opts = append(opts, withProvider(provider.Name()))
 		}
+		opts = append(opts, withIteration(state.Iteration+1))
 		spanID := l.emitLLMSpanStart(ctx, start, state.Iteration+1, chatReq.Messages, opts...)
 
 		var resp *providers.ChatResponse
@@ -333,6 +335,9 @@ func (l *Loop) makeCallLLM(req *RunRequest, emitRun func(AgentEvent)) func(ctx c
 		}
 
 		l.emitLLMSpanEnd(ctx, spanID, start, resp, err, opts...)
+		if err == nil && resp != nil {
+			lastResponse.ServingProvider, lastResponse.ServingModel = resp.ServingProvider, resp.ServingModel
+		}
 		return resp, err
 	}
 }
@@ -419,9 +424,10 @@ func (l *Loop) makeFlushMessages(req *RunRequest, snap *enrichedUserMsgSnapshot)
 	}
 }
 
-func (l *Loop) makeUpdateMetadata(req *RunRequest) func(ctx context.Context, sessionKey string, usage providers.Usage) error {
+func (l *Loop) makeUpdateMetadata(req *RunRequest, lastResponse *providers.ChatResponse) func(ctx context.Context, sessionKey string, usage providers.Usage) error {
 	return func(ctx context.Context, sessionKey string, usage providers.Usage) error {
-		l.sessions.UpdateMetadata(ctx, sessionKey, l.model, l.provider.Name(), req.Channel)
+		provider, model := lastResponse.Served(l.provider.Name(), l.model)
+		l.sessions.UpdateMetadata(ctx, sessionKey, model, provider, req.Channel)
 		l.sessions.AccumulateTokens(ctx, sessionKey, int64(usage.PromptTokens), int64(usage.CompletionTokens))
 		// Persist session to DB (matching v2 finalizeRun behavior).
 		// FlushMessages already ran, so all pending messages are in the cache.

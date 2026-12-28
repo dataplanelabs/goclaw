@@ -54,6 +54,8 @@ Fallback is runtime-only and per agent. Explicit `ProviderOverride` or `ModelOve
 
 Streaming fallback is conservative: backup models are tried only if the stream fails before any content, thinking, or image chunk is emitted.
 
+The `llm_call` span and the session row name the provider and model that answered, including the account a `chatgpt_oauth` pool picked. A call that fails keeps the primary's label and lists the attempts in the error.
+
 ---
 
 ## 2. Supported Providers

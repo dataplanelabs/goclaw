@@ -112,6 +112,9 @@ func (p *ChatGPTOAuthRouter) call(ctx context.Context, fn func(Provider) (*ChatR
 		}
 		resp, callErr := fn(provider)
 		if callErr == nil {
+			if resp != nil {
+				resp.ServingProvider = provider.Name()
+			}
 			if observation := ChatGPTOAuthRoutingObservationFromContext(ctx); observation != nil {
 				observation.RecordSuccess(provider.Name())
 			}

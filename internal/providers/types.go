@@ -95,6 +95,10 @@ type ChatResponse struct {
 	// Agent loop must persist this on assistant messages for Codex performance.
 	Phase string `json:"phase,omitempty"`
 
+	// Set by routing wrappers, whose own Name() does not say who answered.
+	ServingProvider string `json:"-"`
+	ServingModel    string `json:"-"`
+
 	// RawAssistantContent preserves the raw content blocks array from the provider response.
 	// Used by Anthropic to pass thinking blocks back in tool use loops (required by API).
 	RawAssistantContent json.RawMessage `json:"-"`
@@ -106,6 +110,17 @@ type ChatResponse struct {
 	// Images holds generated images returned by image_generation_call tools (Codex).
 	// Not persisted to DB; populated at runtime from provider response.
 	Images []ImageContent `json:"-"`
+}
+
+// Served returns who answered, keeping the asked-for provider and model where no wrapper said otherwise.
+func (r *ChatResponse) Served(provider, model string) (string, string) {
+	if r != nil && r.ServingProvider != "" {
+		provider = r.ServingProvider
+	}
+	if r != nil && r.ServingModel != "" {
+		model = r.ServingModel
+	}
+	return provider, model
 }
 
 // StreamChunk is a piece of a streaming response.

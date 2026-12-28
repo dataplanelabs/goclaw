@@ -51,12 +51,14 @@ func (l *Loop) IsRunning() bool { return l.activeRuns.Load() > 0 }
 type spanOption func(*spanOverrides)
 
 type spanOverrides struct {
-	model    string
-	provider string
+	iteration int
+	model     string
+	provider  string
 }
 
 func withModel(m string) spanOption    { return func(o *spanOverrides) { o.model = m } }
 func withProvider(p string) spanOption { return func(o *spanOverrides) { o.provider = p } }
+func withIteration(n int) spanOption   { return func(o *spanOverrides) { o.iteration = n } }
 
 // resolveSpan returns (model, provider) applying any overrides on top of agent defaults.
 func (l *Loop) resolveSpan(opts []spanOption) (string, string) {
@@ -175,8 +177,19 @@ func (l *Loop) emitLLMSpanEnd(ctx context.Context, spanID uuid.UUID, start time.
 				}
 			}
 		}
-		// Calculate cost if pricing config is available.
 		model, providerName := l.resolveSpan(opts)
+		if served, servedModel := resp.Served(providerName, model); served != providerName || servedModel != model {
+			providerName, model = served, servedModel
+			updates["provider"], updates["model"] = providerName, model
+			var o spanOverrides
+			for _, fn := range opts {
+				fn(&o)
+			}
+			if o.iteration > 0 {
+				updates["name"] = fmt.Sprintf("%s/%s #%d", providerName, model, o.iteration)
+			}
+		}
+		// Calculate cost if pricing config is available.
 		if pricing := tracing.LookupPricing(l.modelPricing, providerName, model); pricing != nil {
 			cost := tracing.CalculateCost(pricing, resp.Usage)
 			if cost > 0 {
