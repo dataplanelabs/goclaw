@@ -33,7 +33,10 @@ func TestChatGPTOAuthRouterKeepsTheAccountOnceOutputWasStreamed(t *testing.T) {
 				io.WriteString(w, tc.ownerSends)
 			}))
 			defer owner.Close()
-			member := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			member := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost {
+					return
+				}
 				memberHits.Add(1)
 				w.Header().Set("Content-Type", "text/event-stream")
 				io.WriteString(w, delta("full")+completed)

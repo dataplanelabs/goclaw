@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 
@@ -172,13 +173,18 @@ func (p *ChatGPTOAuthRouter) call(ctx context.Context, streamed *bool, fn func(P
 			}
 			return resp, nil
 		}
+		// A stopped run can fail with any error, such as a read on the closed response body.
+		if errors.Is(ctx.Err(), context.Canceled) {
+			slog.Info("chatgpt_oauth router: run stopped", "provider", provider.Name(), "error", callErr)
+			return nil, ctx.Err()
+		}
 		// Another account would append its reply to the output already shown.
 		if *streamed {
 			return nil, callErr
 		}
 		if !IsRetryableError(callErr) || i == len(ordered)-1 {
 			// An unclassified error would stop the model fallback that the earlier failure allows.
-			if ctx.Err() == nil && lastErr != nil && ClassifyHTTPError(NewDefaultClassifier(), callErr).Reason == FailoverUnknown {
+			if lastErr != nil && ClassifyHTTPError(NewDefaultClassifier(), callErr).Reason == FailoverUnknown {
 				slog.Warn("chatgpt_oauth router: returning the earlier failure",
 					"provider", provider.Name(), "error", callErr)
 				return nil, lastErr

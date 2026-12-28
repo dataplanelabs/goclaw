@@ -21,7 +21,10 @@ func TestChatGPTOAuthRouterReturnsTheCancelWhenTheRunIsStopped(t *testing.T) {
 			}))
 			defer owner.Close()
 			release := make(chan struct{})
-			member := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			member := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost {
+					return
+				}
 				if answering {
 					w.Header().Set("Content-Type", "text/event-stream")
 					w.(http.Flusher).Flush()

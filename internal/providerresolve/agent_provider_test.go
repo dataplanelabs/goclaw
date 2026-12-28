@@ -268,7 +268,10 @@ func TestResolveAgentProviderWrapsModelFallback(t *testing.T) {
 
 func codexServer(t *testing.T, hits *atomic.Int32, limited bool) string {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			return
+		}
 		hits.Add(1)
 		if limited {
 			w.WriteHeader(http.StatusTooManyRequests)
