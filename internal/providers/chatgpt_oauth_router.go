@@ -178,7 +178,7 @@ func (p *ChatGPTOAuthRouter) call(ctx context.Context, streamed *bool, fn func(P
 		}
 		if !IsRetryableError(callErr) || i == len(ordered)-1 {
 			// An unclassified error would stop the model fallback that the earlier failure allows.
-			if lastErr != nil && ClassifyHTTPError(NewDefaultClassifier(), callErr).Reason == FailoverUnknown {
+			if ctx.Err() == nil && lastErr != nil && ClassifyHTTPError(NewDefaultClassifier(), callErr).Reason == FailoverUnknown {
 				slog.Warn("chatgpt_oauth router: returning the earlier failure",
 					"provider", provider.Name(), "error", callErr)
 				return nil, lastErr
