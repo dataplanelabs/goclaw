@@ -128,18 +128,27 @@ func (p *ChatGPTOAuthRouter) HasAvailableProviders() bool {
 }
 
 func (p *ChatGPTOAuthRouter) Chat(ctx context.Context, req ChatRequest) (*ChatResponse, error) {
-	return p.call(ctx, func(provider Provider) (*ChatResponse, error) {
+	streamed := false
+	return p.call(ctx, &streamed, func(provider Provider) (*ChatResponse, error) {
 		return provider.Chat(ctx, req)
 	})
 }
 
 func (p *ChatGPTOAuthRouter) ChatStream(ctx context.Context, req ChatRequest, onChunk func(StreamChunk)) (*ChatResponse, error) {
-	return p.call(ctx, func(provider Provider) (*ChatResponse, error) {
-		return provider.ChatStream(ctx, req, onChunk)
+	streamed := false
+	var forward func(StreamChunk)
+	if onChunk != nil {
+		forward = func(chunk StreamChunk) {
+			streamed = streamed || chunk.HasOutput()
+			onChunk(chunk)
+		}
+	}
+	return p.call(ctx, &streamed, func(provider Provider) (*ChatResponse, error) {
+		return provider.ChatStream(ctx, req, forward)
 	})
 }
 
-func (p *ChatGPTOAuthRouter) call(ctx context.Context, fn func(Provider) (*ChatResponse, error)) (*ChatResponse, error) {
+func (p *ChatGPTOAuthRouter) call(ctx context.Context, streamed *bool, fn func(Provider) (*ChatResponse, error)) (*ChatResponse, error) {
 	ordered, err := p.orderedProviders(ctx, chatGPTOAuthModalityChat, true)
 	if err != nil {
 		return nil, err
@@ -163,10 +172,20 @@ func (p *ChatGPTOAuthRouter) call(ctx context.Context, fn func(Provider) (*ChatR
 			}
 			return resp, nil
 		}
-		lastErr = callErr
-		if !IsRetryableError(callErr) || i == len(ordered)-1 {
+		// Another account would append its reply to the output already shown.
+		if *streamed {
 			return nil, callErr
 		}
+		if !IsRetryableError(callErr) || i == len(ordered)-1 {
+			// An unclassified error would stop the model fallback that the earlier failure allows.
+			if lastErr != nil && ClassifyHTTPError(NewDefaultClassifier(), callErr).Reason == FailoverUnknown {
+				slog.Warn("chatgpt_oauth router: returning the earlier failure",
+					"provider", provider.Name(), "error", callErr)
+				return nil, lastErr
+			}
+			return nil, callErr
+		}
+		lastErr = callErr
 		slog.Warn("chatgpt_oauth router failover",
 			"from", provider.Name(),
 			"to", ordered[i+1].Name(),

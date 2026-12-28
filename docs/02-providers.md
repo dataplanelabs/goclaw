@@ -702,7 +702,7 @@ Routing behavior:
 - `round_robin` rotates requests across the preferred account plus the provider-owned extra authenticated OpenAI Codex OAuth accounts.
 - `priority_order` tries the preferred account first, then drains the provider-owned extra accounts in order.
 - Legacy `primary_first` configs are read back as `priority_order`. Existing agent overrides that explicitly saved an empty `extra_provider_names` list still remain single-account-only after migration.
-- Retryable upstream failures can fall through to the next eligible OpenAI Codex OAuth account in the same request.
+- Retryable upstream failures can fall through to the next eligible OpenAI Codex OAuth account in the same request, but not once part of the reply has been streamed. If a later account then fails for a reason the gateway cannot classify, the earlier failure is returned, so the model fallback can continue.
 - Explicit provider names remain explicit. OAuth auth/logout is still provider-scoped.
 - Runtime observability for one agent is available at `GET /v1/agents/{id}/codex-pool-activity`, which exposes recent routed traces plus per-alias health derived from those traces.
 

@@ -116,6 +116,11 @@ type StreamChunk struct {
 	Images   []ImageContent `json:"images,omitempty"` // image generation frames (Codex)
 }
 
+// HasOutput reports whether the chunk carries part of the reply.
+func (c StreamChunk) HasOutput() bool {
+	return c.Content != "" || c.Thinking != "" || len(c.Images) > 0
+}
+
 // ImageContent represents a base64-encoded image for vision-capable models.
 type ImageContent struct {
 	MimeType string `json:"mime_type"`         // e.g. "image/jpeg"
