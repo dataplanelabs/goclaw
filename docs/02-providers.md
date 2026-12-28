@@ -50,6 +50,8 @@ Agents can define `model_fallback` as an ordered list of backup provider/model p
 
 A provider 5xx (500/502/503/504, including an HTML gateway page) is classified `server_error`. The provider client already retries it 3 times (0.3 s, 0.6 s). The fallback wrapper then waits and retries the same candidate again before moving to the next one: by default once, after 10 s; `server_error_retries` (0-5) and `server_error_backoff` (first wait, doubling, each wait capped at 30 s) in `model_fallback` change that. The longest total wait per candidate is 5 x 30 s = 150 s. A candidate that has produced streamed output is never retried. `overloaded` (529, or a 5xx body that says overloaded) keeps today's behaviour: no extra wait, next candidate.
 
+A `chatgpt_oauth` candidate uses its provider's `settings.codex_pool`, as a primary does, so the pool's accounts are tried before the next candidate. The agent's own `chatgpt_oauth_routing` applies to the primary only.
+
 Fallback is runtime-only and per agent. Explicit `ProviderOverride` or `ModelOverride` requests bypass the fallback wrapper so manual runs, heartbeats, or call sites that intentionally choose a model keep exact override behavior.
 
 Streaming fallback is conservative: backup models are tried only if the stream fails before any content, thinking, or image chunk is emitted.
