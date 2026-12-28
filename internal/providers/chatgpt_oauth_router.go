@@ -173,7 +173,7 @@ func (p *ChatGPTOAuthRouter) call(ctx context.Context, streamed *bool, fn func(P
 			}
 			return resp, nil
 		}
-		// A stopped run can fail with any error, such as a read on the closed response body.
+		// An earlier account's failure must not replace a stop, whatever error the stop surfaced as.
 		if errors.Is(ctx.Err(), context.Canceled) {
 			slog.Info("chatgpt_oauth router: run stopped", "provider", provider.Name(), "error", callErr)
 			return nil, ctx.Err()
